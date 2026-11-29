@@ -63,6 +63,11 @@ def shape(el, n=8):
     return smooth(el.points, not isinstance(el, Line), n) if el.smooth else el.points
 
 
+def floor_d(r) -> str:
+    """Path data of a room's floor: its outline, then its holes (draw with the evenodd rule)."""
+    return " ".join(f"M{_pts(shape(x))}Z" for x in [r, *(ho for ho in r.holes if len(ho.points) >= 3)])
+
+
 def shape_edges(el, n=8):
     """`el.edges` re-indexed onto shape(el): a smooth edge i becomes curve edges i*n .. i*n+n-1."""
     if not el.smooth or el.edges is None:
@@ -291,8 +296,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     for r in m.rooms:
         if len(r.points) >= 3:
             holes = [ho for ho in r.holes if len(ho.points) >= 3]
-            d = " ".join(f"M{_pts(shape(x))}Z" for x in [r, *holes])
-            out.append(f'<path{di(r.idx)} d="{d}" fill-rule="evenodd" fill="{fill(r.floor) or "#c8c2b4"}"/>')
+            out.append(f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{fill(r.floor) or "#c8c2b4"}"/>')
             for ho in holes:
                 pts = shape(ho)
                 if editor:  # clickable even without a wall; objects drawn above still get their clicks first

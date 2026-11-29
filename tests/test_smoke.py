@@ -330,3 +330,11 @@ def test_room_holes(tmp_path):
     edit(mp, 'points="6,6 8,6 8,8"', 'points="6,6 8,6 30,8"')
     _, r = load(mp)
     assert any("every hole vertex must lie inside its room" in e for e in r.errors)
+
+
+def test_light_falls_only_on_floor():
+    m, _ = load(EX / "grotto.map.xml")
+    svg = render_svg(m, str)
+    floor = re.search(r'<clipPath id="lfloor">(.*?)</clipPath>', svg).group(1)
+    assert floor.count("<path") == len(m.rooms) and 'clip-rule="evenodd"' in floor  # outer rings minus holes
+    assert svg.count('<g clip-path="url(#lfloor)">') == 2  # the mask's light cut-outs and the glow

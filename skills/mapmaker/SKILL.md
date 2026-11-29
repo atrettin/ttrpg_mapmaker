@@ -117,7 +117,8 @@ Library definitions:
 - **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
   all. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors
   and `blocks_sight` objects (their first sprite's rectangle) cast shadows; openings let light through; an object
-  never shadows its own light. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
+  never shadows its own light. Light falls only on room floors: abysses (`wall=""` holes) and everything outside
+  the rooms stay at ambient. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
   VTT lights it from the exported lights and ambient).
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells

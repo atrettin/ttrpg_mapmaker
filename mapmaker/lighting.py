@@ -6,7 +6,7 @@ from html import escape
 
 from .export import _obj_outline
 from .model import Map, Obj
-from .render import _f, _pts, wall_segments
+from .render import _f, _pts, floor_d, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
@@ -107,8 +107,13 @@ def lighting_svg(m: Map) -> list[str]:
                     f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></radialGradient>')
         cuts.append(f'<circle {c} fill="url(#lg{i})" clip-path="url(#lc{i})"/>')
         glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
-    return [f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}'
+    # light falls only on floor: abysses and the space outside the rooms stay at ambient. Walls are centred on the
+    # outline, so their inner half is lit.
+    # shortcut: lights outside every room and bridges over an abyss stay dark; add a lit-outdoors option when needed.
+    floors = "".join(f'<path d="{floor_d(r)}" clip-rule="evenodd"/>' for r in m.rooms if len(r.points) >= 3)
+    on_floor = ' clip-path="url(#lfloor)"' if floors else ""  # no rooms: light everything
+    return [f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}<clipPath id="lfloor">{floors}</clipPath>'
             f'<mask id="ldark" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
-            f'<rect width="{w}" height="{h}" fill="#fff"/>{"".join(cuts)}</mask></defs>'
+            f'<rect width="{w}" height="{h}" fill="#fff"/><g{on_floor}>{"".join(cuts)}</g></mask></defs>'
             f'<rect width="{w}" height="{h}" fill="#000" opacity="{_f(1 - m.ambient)}" mask="url(#ldark)"/>'
-            f'<g style="mix-blend-mode:screen">{"".join(glows)}</g></g>']
+            f'<g style="mix-blend-mode:screen"><g{on_floor}>{"".join(glows)}</g></g></g>']
