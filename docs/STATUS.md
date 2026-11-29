@@ -23,6 +23,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   lobby has stairs up to a projection booth (booth.map.xml).
 - Terrain blending: `blend="0.5"` on `<area>` fades its edge over that many cells (a blurred mask), so it merges
   into the floor beneath. An edge `surface` stays sharp.
+- Curves: `smooth="true"` on `<room>`, `<area>` and `<line>` draws a Catmull-Rom curve through the vertices (caves,
+  round path bends). Smooth button / C key in the GUI (C while drawing makes the new shape smooth).
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -34,7 +36,6 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Room holes / pillars.**
 - **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
   `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
-- **Curves** (caves, round path bends, `smooth="true"` on lines). Free (Alt) vertices cover this for now.
 - **Per-vertex line widths** (paths that narrow), and a `<stairs>` element with up/down direction.
 - **Hex grid.**
 
@@ -68,6 +69,9 @@ Simplifications that work for now; revisit if they cause trouble.
   other wall's core, which looks right as long as both walls have the same thickness.
 - A line's `width` stretches its image across instead of tiling it, so a very wide path distorts its texture.
 - Line side surfaces cover the whole length; to rail only part of a path, split it into two lines.
+- Doors on smooth rooms are not supported yet (`check` rejects them): the wall follows the curve, not the edge.
+- Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
+  ([render.py](../mapmaker/render.py)).
 - Maps must sit directly in the project folder (no subfolders) for the switcher and links to find them.
 - Links are GUI/agent-only: Universal VTT has no way to link maps, so exports drop them.
 - Undoing an edit made on another map first switches to that map.

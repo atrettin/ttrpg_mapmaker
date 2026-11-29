@@ -40,6 +40,36 @@ def signed_area(pts) -> float:
     return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1])) / 2
 
 
+def smooth(pts, closed, n=8):
+    """A uniform Catmull-Rom curve through pts, n points per edge; vertex i lands at index i*n. Interpolates every
+    coordinate of each point tuple. Open ends repeat their end point."""
+    # shortcut: uniform (not centripetal) parametrisation can overshoot on very uneven edges; upgrade if caves loop
+    m = len(pts)
+    if m < (3 if closed else 2):
+        return list(pts)
+    at = (lambda i: pts[i % m]) if closed else (lambda i: pts[max(0, min(m - 1, i))])
+    out = []
+    for i in range(m if closed else m - 1):
+        p0, p1, p2, p3 = at(i - 1), at(i), at(i + 1), at(i + 2)
+        for k in range(n):
+            t = k / n
+            out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t
+                                    + (3 * b - a - 3 * c + d) * t ** 3) for a, b, c, d in zip(p0, p1, p2, p3)))
+    return out if closed else out + [tuple(pts[-1])]
+
+
+def shape(el, n=8):
+    """The points a room, area or line is drawn along: its vertices, or the curve through them when smooth."""
+    return smooth(el.points, not isinstance(el, Line), n) if el.smooth else el.points
+
+
+def shape_edges(el, n=8):
+    """`el.edges` re-indexed onto shape(el): a smooth edge i becomes curve edges i*n .. i*n+n-1."""
+    if not el.smooth or el.edges is None:
+        return el.edges
+    return {i * n + k for i in el.edges for k in range(n)}
+
+
 def _cut(p, q, doors):
     """Split edge p->q by the door intervals lying on it. Returns [(t0, t1)] parts and edge length."""
     dx, dy = q[0] - p[0], q[1] - p[1]
@@ -98,7 +128,7 @@ def wall_segments(m: Map):
     front faces into the room (or out of it with room flip=true).
     """
     for room in m.rooms:
-        pts = room.points
+        pts = shape(room)
         if len(pts) < 3:
             continue
         flipped = (signed_area(pts) > 0) != room.flip
@@ -171,9 +201,10 @@ def _line_bands(m: Map, ln: Line, fill, idx_attr):
     smat = m.materials.get(ln.surface) if ln.surface else None
     strips = [(-w / 2, -w / 2 + smat.thickness, True), (w / 2 - smat.thickness, w / 2, False)] if smat and smat.src else []
     strips = [s for i, s in enumerate(strips) if ln.edges is None or i in ln.edges]
-    mit = mitres(ln.points, False)
+    pts = shape(ln)
+    mit = mitres(pts, False)
     out, sfx, run = [], [], 0.0
-    for i, (a, b) in enumerate(zip(ln.points, ln.points[1:])):
+    for i, (a, b) in enumerate(zip(pts, pts[1:])):
         ka, kb = mit[i][1], mit[i + 1][0]
         out.append(_band(a, b, -w / 2, w / 2, (-ka * w / 2, ka * w / 2), (-kb * w / 2, kb * w / 2),
                          fill(ln.material, ln.flip), idx_attr, run, mat.thickness))
@@ -234,7 +265,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
     # floors, then walls on top, then doors
     for r in m.rooms:
         if len(r.points) >= 3:
-            out.append(f'<polygon{di(r.idx)} points="{_pts(r.points)}" fill="{fill(r.floor) or "#c8c2b4"}"/>')
+            out.append(f'<polygon{di(r.idx)} points="{_pts(shape(r))}" fill="{fill(r.floor) or "#c8c2b4"}"/>')
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
     segs = list(wall_segments(m))
     for r, a, b, va, vb, flipped, _, ka, kb in segs:
@@ -255,10 +286,11 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
         for sr, a, b, va, vb, flipped, i, *_ in segs:
             if sr is r:
                 pieces.setdefault(i, []).append((a, b, va, vb))
-        flipped = (signed_area(r.points) > 0) != r.flip
+        pts = shape(r)
+        flipped = (signed_area(pts) > 0) != r.flip
         face = (1 if flipped else -1) * wall.thickness / 2  # the side the wall's front faces (local y)
         back = face - (1 if flipped else -1) * smat.thickness  # the surface lies over the inner part of the core
-        out += _edge_surfaces(r.points, r.edges, back, face, face, fill(sid, flipped), di(r.idx), pieces)
+        out += _edge_surfaces(pts, shape_edges(r), back, face, face, fill(sid, flipped), di(r.idx), pieces)
     for d in m.doors:
         if d.kind == "door":
             t = DOOR_THICKNESS
@@ -275,26 +307,26 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
         out.append(f'<g data-layer="{escape(lay.id)}">' if editor else "<g>")
         for it in lay.items:
             if isinstance(it, Area):
-                f = fill(it.material)
-                if f and len(it.points) >= 3:
+                f, pts = fill(it.material), shape(it)
+                if f and len(pts) >= 3:
                     if it.blend > 0:  # grow the polygon by blend, then fade it out across the edge with a blurred mask
-                        xs, ys = [p[0] for p in it.points], [p[1] for p in it.points]
+                        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
                         pad, mid = 2 * it.blend, f"blend-{it.idx}"
                         reg = (f'x="{_f(min(xs) - pad)}" y="{_f(min(ys) - pad)}" '
                                f'width="{_f(max(xs) - min(xs) + 2 * pad)}" height="{_f(max(ys) - min(ys) + 2 * pad)}"')
                         out.append(f'<defs><filter id="{mid}-f" filterUnits="userSpaceOnUse" {reg}>'
                                    f'<feGaussianBlur stdDeviation="{_f(it.blend / 2)}"/></filter>'
                                    f'<mask id="{mid}" maskUnits="userSpaceOnUse" {reg}>'
-                                   f'<polygon points="{_pts(it.points)}" fill="#fff" filter="url(#{mid}-f)"/>'
+                                   f'<polygon points="{_pts(pts)}" fill="#fff" filter="url(#{mid}-f)"/>'
                                    f'</mask></defs>')
-                        out.append(f'<polygon{di(it.idx)} points="{_pts(it.points)}" fill="{f}" stroke="{f}" '
+                        out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}" stroke="{f}" '
                                    f'stroke-width="{_f(2 * it.blend)}" stroke-linejoin="round" pointer-events="visibleFill" mask="url(#{mid})"/>')
                     else:
-                        out.append(f'<polygon{di(it.idx)} points="{_pts(it.points)}" fill="{f}"/>')
+                        out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}"/>')
                     smat = m.materials.get(it.surface) if it.surface else None
                     if smat and smat.src:  # just outside the polygon, the image's top edge facing in
-                        inward = 1 if signed_area(it.points) > 0 else -1
-                        out += _edge_surfaces(it.points, it.edges, -inward * smat.thickness, 0, 0,
+                        inward = 1 if signed_area(pts) > 0 else -1
+                        out += _edge_surfaces(pts, shape_edges(it), -inward * smat.thickness, 0, 0,
                                               fill(it.surface, inward > 0), di(it.idx))
             elif isinstance(it, Line):
                 mat = m.materials.get(it.material)

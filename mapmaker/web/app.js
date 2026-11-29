@@ -1,6 +1,6 @@
 // Map Maker GUI. The XML file on disk is the truth: every edit mutates a parsed copy of it, PUTs the full
 // text (with the hash it was based on), and re-renders from the server. External edits arrive via polling.
-import { manipulators, manipulatorsFor, fmt, parsePts, fmtPts } from './manipulators.js';
+import { manipulators, manipulatorsFor, fmt, parsePts, fmtPts, smooth } from './manipulators.js';
 
 const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -286,7 +286,8 @@ function drawOverlay(preview) {
       const [a, b] = S.draw.rect;
       svgEl('rect', { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(b[0] - a[0]), height: Math.abs(b[1] - a[1]), ...outline, 'stroke-dasharray': px(6) }, ov);
     } else if (pts.length) {
-      svgEl('polyline', { points: fmtPts(pts), ...outline, 'stroke-dasharray': px(6) }, ov);
+      const curve = S.draw.smooth ? smooth(pts, S.draw.kind !== 'line') : pts;
+      svgEl('polyline', { points: fmtPts(curve), ...outline, 'stroke-dasharray': px(6) }, ov);
       for (const [x, y] of S.draw.pts) svgEl('circle', { cx: x, cy: y, r: px(4), fill: '#4af' }, ov);
     }
   }
@@ -308,7 +309,9 @@ function objRadius(el) {
 function drawGeometry(ov, el, style) {
   const t = el.tagName;
   if (el.hasAttribute('points')) {
-    svgEl(t === 'line' ? 'polyline' : 'polygon', { points: el.getAttribute('points'), ...style }, ov);
+    const pts = parsePts(el.getAttribute('points'));
+    const curve = el.getAttribute('smooth') === 'true' ? smooth(pts, t !== 'line') : pts;
+    svgEl(t === 'line' ? 'polyline' : 'polygon', { points: fmtPts(curve), ...style }, ov);
   } else if (t === 'door') {
     const [[ax, ay]] = parsePts(el.getAttribute('from')), [[bx, by]] = parsePts(el.getAttribute('to'));
     svgEl('line', { x1: ax, y1: ay, x2: bx, y2: by, ...style, 'stroke-width': px(5) }, ov);
@@ -507,6 +510,9 @@ function renderInspector() {
     b.title = 'Open the linked map (or double-click the element)';
   }
   if (['room', 'line', 'obj'].includes(el.tagName)) button(box, 'Flip side (F)', flipSelected);
+  if (['room', 'area', 'line'].includes(el.tagName)) {
+    button(box, 'Smooth (C)', smoothSelected).classList.toggle('active', el.getAttribute('smooth') === 'true');
+  }
   if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
     const vs = k?.sprites[0]?.variants || [];
@@ -723,22 +729,22 @@ function finishDrawing() {
   const d = S.draw;
   if (!d) return;
   S.draw = null;
-  const pts = d.pts;
+  const pts = d.pts, smooth = d.smooth ? 'true' : null;
   if (d.kind === 'line' ? pts.length < 2 : pts.length < 3) { drawOverlay(); return; }
   if (d.kind === 'room') {
     edit(S.mapPath, doc => {
       const el = doc.createElement('room');
-      setAttrs(el, { id: uniqueId(doc, 'room'), floor: S.floorMat, wall: S.wallMat, points: fmtPts(pts) });
+      setAttrs(el, { id: uniqueId(doc, 'room'), floor: S.floorMat, wall: S.wallMat, points: fmtPts(pts), smooth });
       baseOf(doc).appendChild(el);
       return el;
     });
-  } else if (d.kind === 'area') addElement('area', { material: S.areaMat, points: fmtPts(pts) });
-  else addElement('line', { material: S.lineMat, points: fmtPts(pts) });
+  } else if (d.kind === 'area') addElement('area', { material: S.areaMat, points: fmtPts(pts), smooth });
+  else addElement('line', { material: S.lineMat, points: fmtPts(pts), smooth });
 }
 
 function placeDoor(p) {
   let best = null;
-  for (const room of mapDoc().querySelectorAll('base > room')) {
+  for (const room of mapDoc().querySelectorAll('base > room:not([smooth="true"])')) {  // no doors on smooth rooms yet
     const pts = parsePts(room.getAttribute('points'));
     pts.forEach((a, i) => {
       const b = pts[(i + 1) % pts.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -753,6 +759,10 @@ function placeDoor(p) {
   const c = Math.min(Math.max(Math.round(best.t - 0.5) + 0.5, half), best.len - half);
   const at = t => [best.a[0] + best.ux * t, best.a[1] + best.uy * t];
   addElement('door', { kind: $('#door-kind').value, from: fmtPts([at(c - half)]), to: fmtPts([at(c + half)]) }, 'base');
+}
+
+function smoothSelected() {
+  editSel(e => setAttrs(e, { smooth: e.getAttribute('smooth') === 'true' ? null : 'true' }));
 }
 
 function flipSelected() {
@@ -914,6 +924,12 @@ document.addEventListener('keydown', e => {
     if (el?.tagName === 'obj') return editSel(x => setAttrs(x, { rot: fmt(((+x.getAttribute('rot') || 0) + step + 360) % 360) }));
   }
   if (k === 'f' && el) return flipSelected();
+  if (k === 'c' && ['room', 'area', 'line'].includes(S.tool)) {  // also before the first click
+    S.draw ||= { kind: S.tool, pts: [] };
+    S.draw.smooth = !S.draw.smooth;
+    return drawOverlay();
+  }
+  if (k === 'c' && ['room', 'area', 'line'].includes(el?.tagName)) return smoothSelected();
   if ((k === 'delete' || k === 'backspace') && el && el !== el.ownerDocument.documentElement) {
     e.preventDefault();
     return editSel(x => { x.remove(); S.sel = null; return true; });

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -134,6 +135,7 @@ class Room:
     desc: str
     surface: str | None = None  # None = the wall material's default, "" = none
     edges: set[int] | None = None  # edges that get the surface (edge i: point i -> i+1); None = all
+    smooth: bool = False  # a Catmull-Rom curve through the points (render.shape)
 
 
 @dataclass
@@ -153,6 +155,7 @@ class Area:
     surface: str | None = None  # 1d material along the edges, just outside the polygon
     edges: set[int] | None = None
     blend: float = 0.0  # width of the soft edge, in cells; 0 = hard edge
+    smooth: bool = False
 
 
 @dataclass
@@ -164,6 +167,7 @@ class Line:
     width: float | None = None  # band width; None = the material's thickness (the image is stretched across)
     surface: str | None = None  # 1d material along the band's sides, inside the band
     edges: set[int] | None = None  # 0 = left side, 1 = right side (of travel); None = both
+    smooth: bool = False
 
 
 @dataclass
@@ -499,6 +503,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
     def surface(el):
         return need_mat(el, "surface", "1d", True) if el.get("surface") else el.get("surface")
 
+    door_els = []
     for el in root:
         if not isinstance(el.tag, str) or el.tag in ("include", "materials", "classes"):
             continue
@@ -515,12 +520,14 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         ctx.err(c, "merge=... is not supported yet")
                     m.rooms.append(Room(idx[c], c.get("id", ""), need_mat(c, "floor", "2d", True),
                                         need_mat(c, "wall", "1d", True), ctx.points(c, minimum=3),
-                                        ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c)))
+                                        ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c),
+                                        ctx.bool(c, "smooth")))
                 elif c.tag == "door":
                     kind = c.get("kind", "door")
                     if kind not in ("door", "opening"):
                         ctx.err(c, f"'kind' must be door or opening, got {kind!r}")
                     m.doors.append(Door(idx[c], kind, ctx.point(c, "from"), ctx.point(c, "to"), c.get("desc", "")))
+                    door_els.append(c)
                 else:
                     ctx.warn(c, "unknown element, ignored")
         elif el.tag == "layer":
@@ -537,14 +544,15 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         ctx.err(c, f"'blend' must be a non-negative number, got {c.get('blend')!r}")
                         blend = 0.0
                     lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3),
-                                          surface(c) or None, edges(c), blend))
+                                          surface(c) or None, edges(c), blend, ctx.bool(c, "smooth")))
                 elif c.tag == "line":
                     width = ctx.num(c, "width", 0.0) or None
                     if width is not None and width < 0:
                         ctx.err(c, f"'width' must be positive, got {c.get('width')!r}")
                         width = None
                     lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c, minimum=2),
-                                          ctx.bool(c, "flip"), width, surface(c) or None, edges(c, sides=True)))
+                                          ctx.bool(c, "flip"), width, surface(c) or None, edges(c, sides=True),
+                                          ctx.bool(c, "smooth")))
                 elif c.tag == "obj":
                     cid = c.get("class")
                     k = m.classes.get(cid)
@@ -570,7 +578,20 @@ def load(path: str | Path) -> tuple[Map, Report]:
             m.layers.append(lay)
         else:
             ctx.warn(el, "unknown element, ignored")
+    for c, d in zip(door_els, m.doors):
+        if any(rm.smooth and _on_edge(d, rm.points) for rm in m.rooms):
+            ctx.err(c, "doors on smooth rooms are not supported yet")
     return m, r
+
+
+def _on_edge(d: Door, pts) -> bool:
+    """Both door ends lie on one edge of the polygon."""
+    def on(p, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        ln = math.hypot(dx, dy)
+        t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ln if ln else -1
+        return ln and abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / ln < 1e-3 and -1e-3 <= t <= ln + 1e-3
+    return any(on(d.a, a, b) and on(d.b, a, b) for a, b in zip(pts, pts[1:] + pts[:1]))
 
 
 def room_surface(m: Map, room: Room) -> str | None:

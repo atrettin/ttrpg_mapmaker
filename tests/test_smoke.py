@@ -97,6 +97,23 @@ def test_mitres_meet_at_the_offset_corner():
     assert mitres([(0, 0), (4, 0), (4, 4)], closed=False)[0] == (0.0, 0.0)  # open ends are square
 
 
+def test_smooth_room_and_door_check(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, 'id="lobby" ', 'id="lobby" smooth="true" ')
+    m, r = load(mp)
+    assert any("doors on smooth rooms are not supported yet" in e for e in r.errors)  # hall-door and entrance
+    edit(mp, '<door id="hall-door" kind="door" from="21,8" to="21,10" />', '')
+    edit(mp, '<door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance." />', '')
+    m, r = load(mp)
+    assert r.errors == []
+    lobby = next(rm for rm in m.rooms if rm.id == "lobby")
+    segs = [s for s in wall_segments(m) if s[0] is lobby]
+    assert len(segs) > len(lobby.points)
+    starts = {s[1] for s in segs}
+    assert all(any(abs(p[0] - x) < 1e-9 and abs(p[1] - y) < 1e-9 for p in starts) for x, y in lobby.points)
+    assert render_svg(m, lambda p: p.name)  # floors, surfaces and dd2vtt all go through shape()
+
+
 def svg(path):
     m, r = load(path)
     return render_svg(m, lambda p: p.name, editor=True), m, r

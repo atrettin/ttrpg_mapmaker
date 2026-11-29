@@ -10,7 +10,7 @@ The goal is a battlemap editor where a person (using a GUI) and a coding agent (
 | Stack | Python 3.11+ backend; vanilla JS ES modules frontend (no build step, no framework) |
 | Rendering | SVG; maps stay at a few hundred objects, so WebGL is not needed |
 | Sync | The XML file is the truth. The GUI writes after every edit (atomic tmp+rename) and polls the file's mtime every 500 ms to reload external edits. Last write wins. |
-| Geometry | Square grid. Vertices snap to the grid by default; holding Alt places them freely. Curves (caves) are **deferred**: free vertices cover them for now. |
+| Geometry | Square grid. Vertices snap to the grid by default; holding Alt places them freely. `smooth="true"` turns a room, area or line into a Catmull-Rom curve through its vertices (caves, round bends). |
 | Export | PNG + Universal VTT (`.dd2vtt`) |
 | Agent API | `mapmaker` CLI + one `SKILL.md` that documents the schema. The agent edits the XML directly. No MCP server. |
 | Assets | Project folder: `assets/` + shared `library.xml` + many `*.map.xml` (see Robustness essentials) |
@@ -153,7 +153,7 @@ tests/test_smoke.py         # check + render + export on the example, asserts on
 10. Auto-reload when the file changes on disk
 
 ## Deferred (add when needed)
-Room merging (`merge` group → walls on union outline; needs polygon booleans), room holes/pillars, GM/player export split, terrain blending (soft edges between floor materials), window portals in dd2vtt, composite/parametric classes (`scalable`, params, `if`, area/line children, class editor GUI; the schema is already reserved, see Class model), diffusion `generate` (a command-hook design is the likely fit), curves, hex grid, PDF print, render effects (shadows/AO), multi-select/copy-paste, a global asset library, an MCP wrapper, a native window shell.
+Room merging (`merge` group → walls on union outline; needs polygon booleans), room holes/pillars, GM/player export split, terrain blending (soft edges between floor materials), window portals in dd2vtt, composite/parametric classes (`scalable`, params, `if`, area/line children, class editor GUI; the schema is already reserved, see Class model), diffusion `generate` (a command-hook design is the likely fit), hex grid, PDF print, render effects (shadows/AO), multi-select/copy-paste, a global asset library, an MCP wrapper, a native window shell.
 
 ## Build order
 0. `git init -b main` in `/Users/trettin/not_work/ttrpg_mapmaker`, plus a `.gitignore` (`__pycache__/`, `.venv/`, `*.egg-info/`, `.pytest_cache/`, export outputs). Copy this plan into the repo as `docs/PLAN.md`.

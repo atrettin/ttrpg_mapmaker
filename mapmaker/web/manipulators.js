@@ -9,6 +9,21 @@
 export const fmt = v => String(+(+v).toFixed(3));
 export const parsePts = s => (s || '').trim().split(/\s+/).filter(Boolean).map(p => p.split(',').map(Number));
 export const fmtPts = pts => pts.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
+// Same uniform Catmull-Rom curve as render.smooth: n points per edge, every coordinate interpolated.
+export function smooth(pts, closed, n = 8) {
+  const m = pts.length;
+  if (m < (closed ? 3 : 2)) return pts;
+  const at = i => pts[closed ? ((i % m) + m) % m : Math.max(0, Math.min(m - 1, i))], out = [];
+  for (let i = 0; i < (closed ? m : m - 1); i++) {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    for (let k = 0; k < n; k++) {
+      const t = k / n;
+      out.push(p1.map((b, j) => { const a = p0[j], c = p2[j], d = p3[j];
+        return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3); }));
+    }
+  }
+  return closed ? out : [...out, pts[m - 1]];
+}
 const num = (el, a, d = 0) => (el.hasAttribute(a) ? +el.getAttribute(a) : d);
 const snap = (v, free) => (free ? v : Math.round(v));
 

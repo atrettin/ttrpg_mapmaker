@@ -50,6 +50,7 @@ project/
     <line material="curtain" points="5,2.8 17,2.8" flip="true"/>   <!-- 1D-tiled polyline -->
     <line material="stairs" points="11,5.5 11,15.5" width="2" surface="aislelight"/>  <!-- path/stairs; optional side strips -->
     <line id="up" material="stairs" points="24,6 30,6" link="upper.map.xml#down"/>  <!-- leads to element "down" of another map -->
+    <area material="water" smooth="true" points="3,3 7,2 8,6 4,7"/>   <!-- smooth: a curve through the points (also room, line) -->
     <label x="26" y="12" text="Lobby" size="0.6"/>
   </layer>
   <layer id="gm" name="GM notes" gm="true"> … </layer>             <!-- GM-only content (labels, secrets) -->
@@ -97,6 +98,9 @@ Library definitions:
   area, line, obj or label says it leads there; `#down` is the `id` of the element you arrive at (give it one), and
   without `#id` it just opens that map. Link stairs both ways, and draw them on the same spot on both floors. `check`
   verifies that the file and the id exist. The GUI follows links on double-click; exports ignore them.
+- **`smooth="true"`** (on `<room>`, `<area>`, `<line>`) draws a curve that passes through every vertex instead of
+  straight edges: caves, ponds, winding paths. Add vertices where the curve should bend more tightly. `edges` still
+  counts the original edges. A smooth room can't have doors yet (`check` rejects them); leave a gap or use a plain room.
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.
