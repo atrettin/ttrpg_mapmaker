@@ -130,6 +130,23 @@ def test_area_edge_surface(tmp_path):
     assert r.errors == [] and len(surfaces(text, "curtain", rug.idx)) == 2
 
 
+def test_area_blend(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, '<area material="rug"', '<area blend="0.5" material="rug"')
+    text, m, r = svg(mp)
+    rug = m.layers[0].items[0]
+    assert r.errors == [] and rug.blend == 0.5
+    assert f'<mask id="blend-{rug.idx}" maskUnits="userSpaceOnUse" x="23" y="7"' in text
+    assert 'stdDeviation="0.25"' in text and f'mask="url(#blend-{rug.idx})"' in text
+    assert len(surfaces(text, "tassel", rug.idx)) == 2  # the edge surface is drawn, unmasked
+    px = lambda mm: Image.open(BytesIO(render_png(mm))).convert("RGB").getpixel((2400, 1000))  # rug's left outline
+    assert px(m) != px(load(EX / "main.map.xml")[0])  # resvg applies the mask: the outline is half faded
+    for bad in ("-1", "nan", "soft"):
+        edit(mp, re.search(r'blend="[^"]*"', mp.read_text()).group(0), f'blend="{bad}"')
+        _, r = load(mp)
+        assert any("'blend'" in e for e in r.errors), bad
+
+
 def test_line_width_continuity_and_sides(tmp_path):
     mp = copy_example(tmp_path)
     edit(mp, 'points="5,2.8 17,2.8" flip="true"',

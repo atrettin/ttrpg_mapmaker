@@ -277,7 +277,20 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
             if isinstance(it, Area):
                 f = fill(it.material)
                 if f and len(it.points) >= 3:
-                    out.append(f'<polygon{di(it.idx)} points="{_pts(it.points)}" fill="{f}"/>')
+                    if it.blend > 0:  # grow the polygon by blend, then fade it out across the edge with a blurred mask
+                        xs, ys = [p[0] for p in it.points], [p[1] for p in it.points]
+                        pad, mid = 2 * it.blend, f"blend-{it.idx}"
+                        reg = (f'x="{_f(min(xs) - pad)}" y="{_f(min(ys) - pad)}" '
+                               f'width="{_f(max(xs) - min(xs) + 2 * pad)}" height="{_f(max(ys) - min(ys) + 2 * pad)}"')
+                        out.append(f'<defs><filter id="{mid}-f" filterUnits="userSpaceOnUse" {reg}>'
+                                   f'<feGaussianBlur stdDeviation="{_f(it.blend / 2)}"/></filter>'
+                                   f'<mask id="{mid}" maskUnits="userSpaceOnUse" {reg}>'
+                                   f'<polygon points="{_pts(it.points)}" fill="#fff" filter="url(#{mid}-f)"/>'
+                                   f'</mask></defs>')
+                        out.append(f'<polygon{di(it.idx)} points="{_pts(it.points)}" fill="{f}" stroke="{f}" '
+                                   f'stroke-width="{_f(2 * it.blend)}" stroke-linejoin="round" pointer-events="visibleFill" mask="url(#{mid})"/>')
+                    else:
+                        out.append(f'<polygon{di(it.idx)} points="{_pts(it.points)}" fill="{f}"/>')
                     smat = m.materials.get(it.surface) if it.surface else None
                     if smat and smat.src:  # just outside the polygon, the image's top edge facing in
                         inward = 1 if signed_area(it.points) > 0 else -1

@@ -152,6 +152,7 @@ class Area:
     points: list[tuple[float, float]]
     surface: str | None = None  # 1d material along the edges, just outside the polygon
     edges: set[int] | None = None
+    blend: float = 0.0  # width of the soft edge, in cells; 0 = hard edge
 
 
 @dataclass
@@ -531,8 +532,12 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     continue
                 claim(c)
                 if c.tag == "area":
+                    blend = ctx.num(c, "blend", 0.0)
+                    if not 0 <= blend < float("inf"):  # also rejects nan
+                        ctx.err(c, f"'blend' must be a non-negative number, got {c.get('blend')!r}")
+                        blend = 0.0
                     lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3),
-                                          surface(c) or None, edges(c)))
+                                          surface(c) or None, edges(c), blend))
                 elif c.tag == "line":
                     width = ctx.num(c, "width", 0.0) or None
                     if width is not None and width < 0:

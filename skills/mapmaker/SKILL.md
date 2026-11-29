@@ -46,6 +46,7 @@ project/
   <layer id="furniture" name="Furniture" visible="true" locked="false">   <!-- drawn in document order -->
     <obj class="chair" x="6.5" y="6.5" rot="180"/>
     <area material="rug" points="24,8 28,8 28,12 24,12" surface="tassel" edges="1,3"/>  <!-- 2D-tiled polygon; optional edge strip -->
+    <area material="grass" points="2,12 8,12 8,16 2,16" blend="0.5"/>  <!-- soft edge 0.5 cells wide (terrain) -->
     <line material="curtain" points="5,2.8 17,2.8" flip="true"/>   <!-- 1D-tiled polyline -->
     <line material="stairs" points="11,5.5 11,15.5" width="2" surface="aislelight"/>  <!-- path/stairs; optional side strips -->
     <line id="up" material="stairs" points="24,6 30,6" link="upper.map.xml#down"/>  <!-- leads to element "down" of another map -->
@@ -81,6 +82,10 @@ Library definitions:
   (the last one back to point 0), e.g. `edges="0,2"`. Missing = all edges, `edges=""` = none. A wall's core is always on every edge.
 - **Area surfaces** sit just outside the polygon, e.g. a rug's fringe: `surface="tassel" edges="1,3"`.
   For every surface, the top edge of its image faces into the polygon.
+- **Terrain blending**: `blend="<cells>"` on `<area>` (a non-negative number) fades the area's edge into whatever
+  lies beneath (mud on grass, sand on stone) over about that width, centred on the outline. 0 or missing = hard
+  edge. The area's edge `surface` is not blended. An area narrower than about 2× its blend never reaches full
+  opacity.
 - **Doors** must lie exactly on a room edge. They cut that wall (in every room that has the edge). `opening` = gap only.
 - **Lines**: the front of the 1D image faces the left of the direction of travel (first point → last). `flip="true"`
   turns it to the other side. Example: a line drawn left-to-right faces up; add flip to face down.

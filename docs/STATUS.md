@@ -21,6 +21,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - Multi-level linking: `link="other.map.xml#id"` on any element (checked by `check`), a map switcher with
   "New map…" in the toolbar, double-click or "Go to" follows a link (the browser's back button goes back). The cinema
   lobby has stairs up to a projection booth (booth.map.xml).
+- Terrain blending: `blend="0.5"` on `<area>` fades its edge over that many cells (a blurred mask), so it merges
+  into the floor beneath. An edge `surface` stays sharp.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -40,7 +42,6 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
-- **Terrain blending**: soft edges between floor materials.
 - **Render effects**: shadows, ambient occlusion.
 - **PDF print.**
 
