@@ -25,6 +25,10 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   into the floor beneath. An edge `surface` stays sharp.
 - Curves: `smooth="true"` on `<room>`, `<area>` and `<line>` draws a Catmull-Rom curve through the vertices (caves,
   round path bends). Smooth button / C key in the GUI (C while drawing makes the new shape smooth).
+- Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
+  class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
+  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Labels are drawn on top of the darkness.
+  A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -43,7 +47,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
-- **Render effects**: shadows, ambient occlusion.
+- **Render effects**: ambient occlusion and drop shadows (shadows cast by lights are done).
 - **PDF print.**
 
 ### GUI

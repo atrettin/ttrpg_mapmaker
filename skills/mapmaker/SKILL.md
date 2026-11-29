@@ -35,7 +35,7 @@ project/
 
 ## Schema (version 1)
 ```xml
-<map version="1" name="Cinema" width="32" height="18" ppc="100">    <!-- size in cells; ppc = export px per cell -->
+<map version="1" name="Cinema" width="32" height="18" ppc="100" ambient="1">  <!-- size in cells; ppc = export px per cell; ambient: see Lights -->
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
   <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
@@ -66,7 +66,7 @@ Library definitions:
     <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->
     <variant src="assets/chair_b.png"/>
   </sprite>
-  <light radius="4" color="#ffcc88"/>                 <!-- optional; exported to .dd2vtt -->
+  <light radius="4" color="#ffcc88"/>                 <!-- optional; lights the render when ambient < 1, exported to .dd2vtt -->
   <prop key="material">velvet</prop>                  <!-- free-form notes -->
 </class>
 ```
@@ -101,6 +101,11 @@ Library definitions:
 - **`smooth="true"`** (on `<room>`, `<area>`, `<line>`) draws a curve that passes through every vertex instead of
   straight edges: caves, ponds, winding paths. Add vertices where the curve should bend more tightly. `edges` still
   counts the original edges. A smooth room can't have doors yet (`check` rejects them); leave a gap or use a plain room.
+- **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
+  all. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors
+  and `blocks_sight` objects (their first sprite's rectangle) cast shadows; openings let light through; an object
+  never shadows its own light. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
+  VTT lights it from the exported lights and ambient).
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.

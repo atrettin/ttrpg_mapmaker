@@ -55,9 +55,9 @@ def to_dd2vtt(m: Map) -> dict:
         "line_of_sight": walls,
         "objects_line_of_sight": obj_los,
         "portals": portals,
-        "environment": {"baked_lighting": False, "ambient_light": "ffffffff"},
+        "environment": {"baked_lighting": False, "ambient_light": "ff" + f"{round(255 * m.ambient):02x}" * 3},
         "lights": lights,
-        "image": base64.b64encode(render_png(m)).decode(),
+        "image": base64.b64encode(render_png(m, lighting=False)).decode(),  # the VTT does the lighting
     }
 
 

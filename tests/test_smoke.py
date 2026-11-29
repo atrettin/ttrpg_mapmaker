@@ -1,3 +1,4 @@
+import math
 import json
 import shutil
 from io import BytesIO
@@ -231,3 +232,36 @@ def test_asset_add_and_seamless(tmp_path):
     out = Image.open(m.materials["grass"].src).convert("RGB")
     left, right = out.getpixel((0, 32)), out.getpixel((63, 32))
     assert max(abs(a - b) for a, b in zip(left, right)) < 20  # edges now match
+
+
+def test_visibility_shadow_behind_wall():
+    from mapmaker.lighting import inside as _inside, light_origin, visibility
+    box = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
+    poly = visibility((2, 5), box + [((5, 3), (5, 7))], 20)
+    assert _inside((3, 5), poly) and _inside((8, 0.5), poly)  # in front of the wall, and around it
+    assert not _inside((8, 5), poly)  # behind the wall
+    assert not _inside((11, 5), poly)  # outside the box
+    assert all(abs(math.hypot(x - 2, y - 5) - 1.5) < 1e-9 for x, y in visibility((2, 5), [], 1.5))  # bounded by the radius
+    m, _ = load(EX / "main.map.xml")  # a light right on the hall's wall (x=1) stays in the hall
+    segs = [(a, b) for _, a, b, *_ in wall_segments(m)]
+    on_wall = visibility(light_origin(m, (1, 5), segs), segs, 3)
+    assert _inside((2, 5), on_wall) and not _inside((0.5, 5), on_wall)
+
+
+def test_lighting_only_when_ambient_below_one(tmp_path):
+    mp = copy_example(tmp_path)
+    m, _ = load(mp)
+    assert 'id="lighting"' not in render_svg(m, str)
+    edit(mp, 'ppc="100"', 'ppc="100" ambient="0.25"')
+    m, r = load(mp)
+    assert r.errors == [] and m.ambient == 0.25
+    svg = render_svg(m, str)
+    assert svg.index('id="lighting"') < svg.index('>Lobby</text>')  # labels stay readable on top
+    assert 'id="lighting"' in svg and 'id="lighting"' not in render_svg(m, str, lighting=False)
+    d = to_dd2vtt(m)
+    assert d["environment"]["ambient_light"] == "ff404040"
+    assert d["image"] == to_dd2vtt(load(EX / "main.map.xml")[0])["image"]  # unlit
+    edit(mp, 'ambient="0.25"', 'ambient="2"')
+    assert any("ambient" in e for e in load(mp)[1].errors)
+    edit(mp.parent / "library.xml", 'radius="4"', 'radius="nan"')
+    assert any("radius" in e for e in load(mp)[1].errors)

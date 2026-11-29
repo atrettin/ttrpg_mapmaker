@@ -12,7 +12,7 @@ const S = {
   selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
   floorMat: null, wallMat: null, areaMat: null, lineMat: null,
-  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true,
+  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true,
   zoom: 1, panX: 20, panY: 20, mouse: null,
 };
 
@@ -139,7 +139,7 @@ async function poll() {
 
 // ---------- view ----------
 async function refresh() {
-  const [svg, info] = await Promise.all([fetch(`/api/render.svg?${q()}`).then(r => r.text()), api(`/api/classes?${q()}`)]);
+  const [svg, info] = await Promise.all([fetch(`/api/render.svg?${q()}${S.light ? '' : '&light=0'}`).then(r => r.text()), api(`/api/classes?${q()}`)]);
   if (!info.ok) return status(info.body?.error || 'render failed', true);
   S.info = info.body;
   const { width: W, height: H } = S.info.map;
@@ -947,6 +947,7 @@ document.querySelectorAll('#tools button').forEach(b => { b.onclick = () => setT
 $('#undo').onclick = () => history(S.undo, S.redo);
 $('#redo').onclick = () => history(S.redo, S.undo);
 $('#grid-toggle').onclick = () => { S.grid = !S.grid; drawOverlay(); };
+$('#light-toggle').onclick = e => { S.light = !S.light; e.target.classList.toggle('active', S.light); refresh(); };
 $('#add-layer').onclick = () => {
   const name = prompt('Layer name', 'New layer');
   if (!name) return;

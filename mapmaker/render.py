@@ -221,8 +221,9 @@ def variant_for(o: Obj, n: int) -> int:
     return zlib.crc32(f"{o.cls}:{_f(o.x)}:{_f(o.y)}".encode()) % n if n else 0
 
 
-def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
-    """href(path) -> URL used in <image>. editor=True adds data-idx hooks and shows invisible things."""
+def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True) -> str:
+    """href(path) -> URL used in <image>. editor=True adds data-idx hooks and shows invisible things.
+    lighting=False skips the darkness/light pass (it only runs when the map's ambient < 1)."""
     out = []
     w, h = m.width, m.height
     out.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_f(w)} {_f(h)}" '
@@ -300,7 +301,8 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
             out.append(f'<line{di(d.idx)} x1="{_f(d.a[0])}" y1="{_f(d.a[1])}" x2="{_f(d.b[0])}" y2="{_f(d.b[1])}" '
                        f'stroke="#4af" stroke-width="0.12" stroke-dasharray="0.15 0.1" opacity="0.8"/>')
 
-    # object layers in document order
+    # object layers in document order; labels go on top of everything, lighting included, so they stay readable
+    labels = []
     for lay in m.layers:
         if not lay.visible:
             continue
@@ -335,12 +337,16 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
             elif isinstance(it, Obj):
                 out.append(_obj(m, it, href, di))
             elif isinstance(it, Label):
-                out.append(f'<text{di(it.idx)} x="{_f(it.x)}" y="{_f(it.y)}" font-size="{_f(it.size)}" '
+                labels.append(f'<text{di(it.idx)} x="{_f(it.x)}" y="{_f(it.y)}" font-size="{_f(it.size)}" '
                            f'text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" '
                            f'fill="#fff" stroke="#000" stroke-width="{_f(it.size / 12)}" paint-order="stroke">'
                            f'{escape(it.text)}</text>')
         out.append("</g>")
 
+    if lighting and m.ambient < 1:
+        from .lighting import lighting_svg  # late import: lighting imports render
+        out += lighting_svg(m)
+    out += labels
     if grid:
         out.append(grid_svg(w, h))
     out.append("</svg>")
@@ -378,8 +384,8 @@ def data_uri(path: Path) -> str:
     return f"data:{MIME.get(path.suffix.lower(), 'image/png')};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
-def render_png(m: Map, grid: bool = False) -> bytes:
+def render_png(m: Map, grid: bool = False, lighting: bool = True) -> bytes:
     import resvg_py
     cache = {}
     href = lambda p: cache.setdefault(p, data_uri(p))
-    return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid)))
+    return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid, lighting=lighting)))

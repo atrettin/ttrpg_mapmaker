@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/render.svg":
                 m, _ = load(mp)
                 from .render import render_svg
-                return self._send(render_svg(m, a.href, editor=True), "image/svg+xml")
+                return self._send(render_svg(m, a.href, editor=True, lighting=q.get("light") != "0"), "image/svg+xml")
             if url.path == "/api/classes":
                 m, r = load(mp)
                 return self._json({**classes_json(m, a.href), "errors": r.errors, "warnings": r.warnings,

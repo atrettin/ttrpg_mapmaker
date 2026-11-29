@@ -212,6 +212,7 @@ class Map:
     height: float = 15
     ppc: int = 100
     background_color: str = "#000000"
+    ambient: float = 1.0  # light level of unlit areas; 1 = no lighting pass
     background_material: str | None = None
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
@@ -373,6 +374,9 @@ def _parse_class(el, ctx: _Ctx):
             props[c.get("key", "")] = (c.text or "").strip()
         elif c.tag == "light":
             light = (ctx.num(c, "radius"), c.get("color", "#ffffff"))
+            if not 0 < light[0] < float("inf"):  # also rejects nan
+                ctx.err(c, f"'radius' must be a positive number, got {c.get('radius')!r}")
+                light = None
         elif c.tag in ("param", "area", "line"):
             ctx.err(c, f"<{c.tag}> inside a class is not supported yet")
         else:
@@ -413,6 +417,10 @@ def load(path: str | Path) -> tuple[Map, Report]:
     m.name = root.get("name", path.stem)
     m.width, m.height = ctx.num(root, "width", 20.0), ctx.num(root, "height", 15.0)
     m.ppc = int(ctx.num(root, "ppc", 100.0))
+    m.ambient = ctx.num(root, "ambient", 1.0)
+    if not 0 <= m.ambient <= 1:
+        ctx.err(root, f"'ambient' must be between 0 and 1, got {root.get('ambient')!r}")
+        m.ambient = 1.0
     idx = _element_index(root)
 
     # includes first, so local definitions override library ones
