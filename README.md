@@ -25,6 +25,7 @@ Try the example: `mapmaker serve examples/cinema/main.map.xml`.
 Cmd/Ctrl+D duplicate · arrows nudge (Alt: 0.1) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·
 G grid · 0 fit view · Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
 pinch or Ctrl/Cmd+wheel to zoom.
+Click a class to edit it (variants, size, flags) in the Inspector and to stamp it.
 
 ## Agent setup
 The skill lives in [skills/mapmaker/SKILL.md](skills/mapmaker/SKILL.md). Link it where your agent looks for skills:

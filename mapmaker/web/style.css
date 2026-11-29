@@ -65,6 +65,19 @@ ul { list-style: none; margin: 0; padding: 0; }
   border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
 #inspector textarea { min-height: 3.5em; resize: vertical; }
 #inspector h3 { font-size: 12px; margin: 10px 0 2px; }
+#inspector label.check { display: flex; align-items: center; gap: 4px; }
+#inspector label.check input { width: auto; }
+#inspector .row label { flex: 1; }
+#inspector > button { display: block; margin: 6px 0; }
+#inspector button.danger { color: var(--danger); margin-top: 12px; }
+.variants { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; align-items: flex-start; }
+.variants figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.variants img { width: 48px; height: 48px; object-fit: contain; border: 2px solid transparent; border-radius: 4px;
+  background: repeating-conic-gradient(#8884 0 25%, transparent 0 50%) 0 0/8px 8px; }
+.variants figure.active img { border-color: var(--accent); }
+.variants .bar { display: flex; gap: 1px; }
+.variants button { padding: 0 4px; font-size: 11px; }
+.variants button:disabled { opacity: .35; cursor: default; }
 #messages li { padding: 2px 0; font-size: 12px; word-break: break-word; }
 #messages li.error { color: var(--danger); }
 #messages li.warning { color: var(--warn); }

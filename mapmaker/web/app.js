@@ -9,6 +9,7 @@ const BASE = 40; // screen px per cell at zoom 1
 const S = {
   mapPath: null, docs: {}, info: null,
   tool: 'select', sel: null,            // sel = {idx} in the map file
+  selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
   floorMat: null, wallMat: null, areaMat: null, lineMat: null,
   undo: [], redo: [], busy: false, drag: null, draw: null, grid: true,
@@ -143,6 +144,8 @@ async function refresh() {
   ov.setAttribute('width', W * BASE);
   ov.setAttribute('height', H * BASE);
   if (S.sel && (!elAt(S.sel.idx) || isLocked(elAt(S.sel.idx)))) S.sel = null;
+  if (!S.info.classes[S.selClass]) S.selClass = null;
+  if (!S.info.classes[S.stampClass]) S.stampClass = null;
   renderPanels();
   drawOverlay();
 }
@@ -358,11 +361,11 @@ function renderPanels() {
   for (const [id, k] of Object.entries(S.info.classes)) {
     const li = document.createElement('li');
     li.title = k.desc || '(no description)';
-    li.className = S.stampClass === id && S.tool === 'stamp' ? 'active' : '';
+    li.className = S.selClass === id || (S.stampClass === id && S.tool === 'stamp') ? 'active' : '';
     li.innerHTML = `<img alt=""><span class="name"></span>`;
     li.querySelector('img').src = k.sprites[0]?.variants[0] || '';
     li.querySelector('.name').textContent = id;
-    li.onclick = () => { S.stampClass = id; setTool('stamp'); };
+    li.onclick = () => { S.sel = null; S.selClass = S.stampClass = id; setTool('stamp'); };
     cls.appendChild(li);
     impCls.add(new Option(`add variant to ${id}`, id));
   }
@@ -404,7 +407,8 @@ function renderInspector() {
   const box = $('#inspector');
   box.replaceChildren();
   const el = S.sel && elAt(S.sel.idx);
-  if (!el) { box.innerHTML = '<p class="hint">Nothing selected. Click an element with the Select tool.</p>'; return; }
+  if (!el && S.selClass) return renderClass(box, S.selClass);
+  if (!el) { box.innerHTML = '<p class="hint">Nothing selected. Click an element with the Select tool, or a class.</p>'; return; }
   const h = document.createElement('h3');
   h.textContent = `<${el.tagName}>`;
   box.appendChild(h);
@@ -418,29 +422,153 @@ function renderInspector() {
     if (m) editEl(S.mapPath, loc, e => setAttrs(e, { [m[1]]: m[2] }));
     else status('Write it as name=value', true);
   });
-  if (['room', 'line', 'obj'].includes(el.tagName)) {
-    const b = document.createElement('button');
-    b.textContent = 'Flip side (F)';
-    b.onclick = flipSelected;
-    box.appendChild(b);
-  }
-  if (el.tagName === 'obj') {  // edit the class itself, in whichever file defines it
+  if (['room', 'line', 'obj'].includes(el.tagName)) button(box, 'Flip side (F)', flipSelected);
+  if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
-    const h2 = document.createElement('h3');
-    h2.textContent = k ? `Class "${id}" (in ${k.file})` : `Unknown class "${id}"`;
-    box.appendChild(h2);
-    const cdoc = k && S.docs[k.file]?.dom;
-    const cel = cdoc?.querySelector(`class[id="${CSS.escape(id)}"]`);
-    if (cel) {
-      const cloc = locator(cel);
-      for (const a of ['desc', 'blocks_movement', 'blocks_sight']) {
-        field(box, a, cel.getAttribute(a), v => editEl(k.file, cloc, c => setAttrs(c, { [a]: v })), a === 'desc');
-      }
-      for (const [key, val] of Object.entries(k.props)) {
-        const p = document.createElement('p'); p.className = 'hint'; p.textContent = `${key}: ${val}`; box.appendChild(p);
-      }
+    const vs = k?.sprites[0]?.variants || [];
+    if (vs.length > 1) {  // pin this instance to one variant, or let it pick (auto)
+      sub(box, 'variant');
+      const grid = div(box, 'variants'), pin = el.getAttribute('variant');
+      const auto = button(grid, 'auto', () => editSel(e => setAttrs(e, { variant: null })));
+      auto.title = 'Pick a variant automatically from the position';
+      auto.classList.toggle('active', pin === null);
+      vs.forEach((src, i) => thumb(grid, src, `variant ${i}`, String(i) === pin,
+        () => editSel(e => setAttrs(e, { variant: String(i) }))));
+    }
+    if (k) button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
+    else sub(box, `Unknown class "${id}"`);
+  }
+}
+
+// small DOM helpers for the inspector
+function button(parent, text, fn) {
+  const b = document.createElement('button'); b.textContent = text; b.onclick = fn; parent.appendChild(b); return b;
+}
+function div(parent, cls) { const d = document.createElement('div'); d.className = cls; parent.appendChild(d); return d; }
+function sub(parent, text) { const h = document.createElement('h3'); h.textContent = text; parent.appendChild(h); return h; }
+function thumb(parent, src, title, active, onclick) {
+  const f = document.createElement('figure');
+  f.className = active ? 'active' : '';
+  const img = document.createElement('img');
+  img.src = src; img.alt = img.title = title;
+  if (onclick) { img.onclick = onclick; img.style.cursor = 'pointer'; }
+  f.appendChild(img);
+  parent.appendChild(f);
+  return f;
+}
+function checkbox(parent, label, checked, onChange) {
+  const l = document.createElement('label'); l.className = 'check';
+  const c = document.createElement('input'); c.type = 'checkbox'; c.checked = checked;
+  c.onchange = () => onChange(c.checked);
+  l.append(c, label);
+  parent.appendChild(l);
+}
+
+// ---------- class editing ----------
+const classSel = id => `class[id="${CSS.escape(id)}"]`;
+const objsOf = (doc, id) => [...doc.querySelectorAll(`obj[class="${CSS.escape(id)}"]`)];
+
+// Edit a class in whichever file defines it. fnMap(mapDoc) fixes up instances in the open map and returns whether
+// it changed anything; for a library class that is a second edit (and a second undo step).
+function editClass(id, fnClass, fnMap) {
+  const file = S.info.classes[id].file;
+  edit(file, doc => {
+    const c = doc.querySelector(classSel(id));
+    if (!c || fnClass(c, doc) === false) return false;
+    if (fnMap && file === S.mapPath) fnMap(doc);
+    return true;
+  });
+  if (fnMap && file !== S.mapPath) edit(S.mapPath, doc => fnMap(doc) || false);
+}
+// The <variant> elements of a class's first sprite, in the model's order. The src="…" shorthand becomes a first
+// <variant>, so indices stay the same while the list is edited.
+function spriteVariants(c) {
+  const sp = c.getElementsByTagName('sprite')[0];
+  if (!sp) return [];
+  if (sp.hasAttribute('src')) {
+    const v = c.ownerDocument.createElement('variant');
+    v.setAttribute('src', sp.getAttribute('src'));
+    sp.removeAttribute('src');
+    sp.insertBefore(v, sp.firstChild);
+  }
+  return [...sp.children].filter(e => e.tagName === 'variant');
+}
+// Rewrite variant="N" pins in the open map after the class's variant list changed; f(n) -> new pin or null.
+const remapPins = (id, f) => doc => {
+  let changed = false;
+  for (const o of objsOf(doc, id)) {
+    const p = o.getAttribute('variant');
+    if (p === null) continue;
+    const n = f(+p);
+    if (n === +p) continue;
+    setAttrs(o, { variant: n === null ? null : String(n) });
+    changed = true;
+  }
+  return changed;
+};
+
+function renderClass(box, id) {
+  const k = S.info.classes[id], cel = S.docs[k.file]?.dom.querySelector(classSel(id));
+  sub(box, `Class "${id}" (in ${k.file})`);
+  if (!cel) return;
+  const set = attrs => editClass(id, c => setAttrs(c, attrs));
+  field(box, 'id', id, v => {
+    v = v.trim();
+    if (!v || v === id) return;
+    if (!/^[A-Za-z_][\w.-]*$/.test(v)) return status('Use letters, digits, _ . - (starting with a letter or _).', true);
+    if (S.info.classes[v] || S.docs[k.file].dom.querySelector(`[id="${CSS.escape(v)}"]`)) return status(`id "${v}" is already taken`, true);
+    editClass(id, c => {
+      setAttrs(c, { id: v });
+      S.selClass = v;
+      if (S.stampClass === id) S.stampClass = v;
+    }, doc => { const os = objsOf(doc, id); os.forEach(o => o.setAttribute('class', v)); return os.length > 0; });
+  });
+  field(box, 'desc', cel.getAttribute('desc'), v => set({ desc: v }), true);
+  for (const a of ['blocks_movement', 'blocks_sight']) {
+    checkbox(box, ` ${a}`, cel.getAttribute(a) === 'true', on => set({ [a]: on ? 'true' : null }));
+  }
+  const sp = cel.getElementsByTagName('sprite')[0];
+  if (sp) {
+    const row = div(box, 'row');
+    for (const [a, label] of [['w', 'width (cells)'], ['h', 'height (cells)']]) {
+      field(row, label, sp.getAttribute(a) ?? '1', v => {
+        if (!(+v > 0)) return status('Size must be a positive number of cells.', true);
+        editClass(id, c => setAttrs(c.getElementsByTagName('sprite')[0], { [a]: v }));
+      });
     }
   }
+
+  const vs = k.sprites[0]?.variants || [];
+  sub(box, `Variants (${vs.length})`);
+  const grid = div(box, 'variants');
+  vs.forEach((src, i) => {
+    const f = thumb(grid, src, `variant ${i}`, false);
+    const bar = div(f, 'bar');
+    const swap = (a, b) => editClass(id, c => { const v = spriteVariants(c); v[a].before(v[b]); },
+      remapPins(id, p => (p === a ? b : p === b ? a : p)));
+    const left = button(bar, '←', () => swap(i - 1, i)); left.title = 'Move earlier'; left.disabled = i === 0;
+    const right = button(bar, '→', () => swap(i, i + 1)); right.title = 'Move later'; right.disabled = i === vs.length - 1;
+    const del = button(bar, '✕', () => editClass(id, c => { spriteVariants(c)[i].remove(); },
+      remapPins(id, p => (p === i ? null : p > i ? p - 1 : p))));
+    del.title = 'Remove this variant (the image file stays in assets/)'; del.disabled = vs.length < 2;
+  });
+  button(box, '+ Add variant…', () => $('#variant-files').click());
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = 'Instances without a variant pin re-pick when the number of variants changes.';
+  box.appendChild(hint);
+
+  if (k.light || Object.keys(k.props).length) sub(box, 'Other (edit in the XML)');
+  if (k.light) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = `light: radius ${k.light.radius}, ${k.light.color}`; box.appendChild(p); }
+  for (const [key, val] of Object.entries(k.props)) {
+    const p = document.createElement('p'); p.className = 'hint'; p.textContent = `${key}: ${val}`; box.appendChild(p);
+  }
+  const del = button(box, 'Delete class', () => {
+    const n = objsOf(mapDoc(), id).length;
+    if (n) return status(`${n} instance(s) on this map use "${id}"; delete them first.`, true);
+    if (confirm(`Delete class "${id}"? Its image files stay in assets/.`)) editClass(id, c => { c.remove(); });
+  });
+  del.className = 'danger';
 }
 
 // ---------- tools ----------
@@ -575,12 +703,13 @@ vp.addEventListener('pointerdown', e => {
       .find(n => n && !isLocked(elAt(+n.dataset.idx)));
     if (hit) {
       S.sel = { idx: +hit.dataset.idx };
+      S.selClass = null;
       renderInspector();
       drawOverlay();
       const el = elAt(S.sel.idx);
       if (manipulatorsFor(el, S.info).includes('move')) S.drag = { kind: 'handle', name: 'move', id: 'body', start: p, moved: false };
     } else {
-      S.sel = null;
+      S.sel = S.selClass = null;
       renderInspector();
       drawOverlay();
       S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: S.panX, py: S.panY };
@@ -685,7 +814,7 @@ document.addEventListener('keydown', e => {
     });
   }
   if (mod) return;
-  if (k === 'escape') { S.draw = null; S.sel = null; renderInspector(); return drawOverlay(); }
+  if (k === 'escape') { S.draw = null; S.sel = S.selClass = null; renderInspector(); return drawOverlay(); }
   if (k === 'enter') return finishDrawing();
   const tools = { v: 'select', w: 'room', d: 'door', a: 'area', l: 'line', s: 'stamp' };
   if (tools[k]) return setTool(tools[k]);
@@ -736,6 +865,20 @@ $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
 $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 
 // import
+async function uploadAsset(file, params) {  // -> {id, file} or null (error shown)
+  const r = await api(`/api/asset?${new URLSearchParams({ ...params, filename: file.name })}`, { method: 'POST', body: file });
+  if (!r.ok) { status(r.body?.error || 'import failed', true); return null; }
+  status(`Imported ${file.name} as ${r.body.id}`);
+  return r.body;
+}
+$('#variant-files').onchange = async e => {  // "+ Add variant…" in the class inspector
+  const inp = e.target, id = S.selClass;
+  if (!id) return;
+  S.busy = true;
+  try { for (const f of inp.files) if (!await uploadAsset(f, { kind: 'sprite', class: id })) break; }
+  finally { S.busy = false; inp.value = ''; }
+  poll();
+};
 const drop = $('#drop');
 drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
@@ -753,13 +896,12 @@ $('#imp-go').onclick = async () => {
   S.busy = true;
   try {
     for (const [i, f] of files.entries()) {
-      const q = new URLSearchParams({ kind, filename: f.name, seamless: $('#imp-seamless').value, desc: $('#imp-desc').value });
-      if (kind === 'sprite' && cls) q.set('class', cls);
-      else if ($('#imp-id').value) q.set('id', files.length > 1 && kind !== 'sprite' ? `${$('#imp-id').value}_${i + 1}` : $('#imp-id').value);
-      const r = await api(`/api/asset?${q}`, { method: 'POST', body: f });
-      if (!r.ok) { status(r.body?.error || 'import failed', true); break; }
-      if (kind === 'sprite' && !cls) cls = r.body.id;  // further files become variants of the new class
-      status(`Imported ${f.name} as ${r.body.id}`);
+      const q = { kind, seamless: $('#imp-seamless').value, desc: $('#imp-desc').value };
+      if (kind === 'sprite' && cls) q.class = cls;
+      else if ($('#imp-id').value) q.id = files.length > 1 && kind !== 'sprite' ? `${$('#imp-id').value}_${i + 1}` : $('#imp-id').value;
+      const r = await uploadAsset(f, q);
+      if (!r) break;
+      if (kind === 'sprite' && !cls) cls = r.id;  // further files become variants of the new class
     }
   } finally { S.busy = false; }
   $('#files').value = '';
