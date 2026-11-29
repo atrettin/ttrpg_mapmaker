@@ -38,7 +38,7 @@ project/
 <map version="1" name="Cinema" width="32" height="18" ppc="100">    <!-- size in cells; ppc = export px per cell -->
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
   <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
-  <base>
+  <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
     <background color="#1b1b1b"/>                                    <!-- or material="<2d material>" -->
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
     <door kind="door" from="21,8" to="21,10"/>                       <!-- kind: door | opening -->

@@ -24,6 +24,7 @@ const mapDoc = () => S.docs[S.mapPath]?.dom;
 const elAt = idx => allEls(mapDoc())[idx];
 const idxOf = el => Array.prototype.indexOf.call(allEls(el.ownerDocument), el);
 const outer = el => serializer.serializeToString(el);
+const isLocked = el => !!el.closest('layer[locked="true"], base[locked="true"]');
 
 function locator(el) {
   return { tag: el.tagName, id: el.getAttribute('id'), idx: idxOf(el), xml: outer(el) };
@@ -141,11 +142,7 @@ async function refresh() {
   ov.setAttribute('viewBox', `0 0 ${W} ${H}`);
   ov.setAttribute('width', W * BASE);
   ov.setAttribute('height', H * BASE);
-  for (const lay of mapDoc().getElementsByTagName('layer')) {  // locked layers ignore clicks
-    const g = svgEl?.querySelector(`[data-layer="${CSS.escape(lay.getAttribute('id') || '')}"]`);
-    if (g && lay.getAttribute('locked') === 'true') g.style.pointerEvents = 'none';
-  }
-  if (S.sel && !elAt(S.sel.idx)) S.sel = null;
+  if (S.sel && (!elAt(S.sel.idx) || isLocked(elAt(S.sel.idx)))) S.sel = null;
   renderPanels();
   drawOverlay();
 }
@@ -249,6 +246,14 @@ function drawGeometry(ov, el, style) {
 }
 
 // ---------- panels ----------
+// Lock toggle for a <layer> or <base> (el may be null when the map has no <base> yet).
+const lockBtn = (btn, el) => btn('🔒', 'Lock/unlock: locked elements can\'t be selected or dragged',
+  el?.getAttribute('locked') === 'true', () => edit(S.mapPath, doc => {
+    const t = el?.tagName === 'layer' ? find(doc, locator(el)) : baseOf(doc);
+    if (!t) return false;
+    setAttrs(t, { locked: t.getAttribute('locked') === 'true' ? null : 'true' });
+    return true;
+  }));
 function renderPanels() {
   const doc = mapDoc(), root = doc.documentElement;
   $('#title').textContent = root.getAttribute('name') || S.mapPath;
@@ -266,18 +271,18 @@ function renderPanels() {
     li.querySelector('.name').textContent = label;
     li.title = el?.getAttribute('desc') || (id === 'base' ? 'Rooms, doors and background' : '');
     li.onclick = () => { S.activeLayer = id; renderPanels(); };
+    const btn = (text, title, on, fn) => {
+      const b = document.createElement('button');
+      b.textContent = text; b.title = title; b.className = on ? '' : 'off';
+      b.onclick = e => { e.stopPropagation(); fn(); };
+      li.appendChild(b);
+    };
+    if (id === 'base') lockBtn(btn, doc.getElementsByTagName('base')[0]);
     if (el) {
       const loc = locator(el);
-      const btn = (text, title, on, fn) => {
-        const b = document.createElement('button');
-        b.textContent = text; b.title = title; b.className = on ? '' : 'off';
-        b.onclick = e => { e.stopPropagation(); fn(); };
-        li.appendChild(b);
-      };
       btn('👁', 'Show/hide', el.getAttribute('visible') !== 'false',
         () => editEl(S.mapPath, loc, l => setAttrs(l, { visible: l.getAttribute('visible') === 'false' ? null : 'false' })));
-      btn('🔒', 'Lock/unlock', el.getAttribute('locked') === 'true',
-        () => editEl(S.mapPath, loc, l => setAttrs(l, { locked: l.getAttribute('locked') === 'true' ? null : 'true' })));
+      lockBtn(btn, el);
       btn('↑', 'Move up (drawn later)', true, () => editEl(S.mapPath, loc, l => {
         let n = l.nextElementSibling; while (n && n.tagName !== 'layer') n = n.nextElementSibling;
         if (!n) return false; n.after(l);
@@ -552,7 +557,9 @@ vp.addEventListener('pointerdown', e => {
     return;
   }
   if (S.tool === 'select') {
-    const hit = e.target.closest?.('#map [data-idx]');
+    // topmost element under the pointer that isn't on a locked layer; locked ones are clicked through
+    const hit = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest('#map [data-idx]'))
+      .find(n => n && !isLocked(elAt(+n.dataset.idx)));
     if (hit) {
       S.sel = { idx: +hit.dataset.idx };
       renderInspector();
