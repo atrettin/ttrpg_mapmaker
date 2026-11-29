@@ -1,0 +1,22 @@
+[project]
+name = "mapmaker"
+version = "0.1.0"
+description = "Battlemap editor for tabletop RPGs, co-edited by a GUI and coding agents via XML"
+requires-python = ">=3.11"
+dependencies = ["Pillow>=10", "resvg-py>=0.5"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+mapmaker = "mapmaker.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["mapmaker"]
+
+[tool.setuptools.package-data]
+mapmaker = ["web/*"]

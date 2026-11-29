@@ -1,0 +1,49 @@
+# Map Maker
+
+A battlemap editor for tabletop RPGs that you share with a coding agent. The map is a plain XML file:
+you shape it by hand in a browser GUI, and an agent (Claude Code, opencode, …) edits the same file
+directly to do bulk work like filling a hall with rows of chairs. The GUI reloads live when the file
+changes. No AI is required: everything works with hand-made images.
+
+## Install
+```sh
+python3 -m venv .venv && .venv/bin/pip install -e .   # Python 3.11+; deps: Pillow, resvg-py
+```
+
+## Use
+```sh
+mapmaker new mymap                       # mymap/library.xml, mymap/main.map.xml, mymap/assets/
+mapmaker serve mymap/main.map.xml        # opens the GUI at http://localhost:8765/
+mapmaker check mymap/main.map.xml
+mapmaker render mymap/main.map.xml -o map.png --grid
+mapmaker export mymap/main.map.xml -o map.dd2vtt
+mapmaker asset add chair.png --kind sprite --desc "Wooden chair, front faces +y at rot=0"
+```
+Try the example: `mapmaker serve examples/cinema/main.map.xml`.
+
+**GUI keys:** V select · W room · D door · A area · L line · S stamp · R rotate 90° (Shift: −90°) · F flip ·
+Cmd/Ctrl+D duplicate · arrows nudge (Alt: 0.1) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·
+G grid · 0 fit view · Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
+pinch or Ctrl/Cmd+wheel to zoom.
+
+## Agent setup
+The skill lives in [skills/mapmaker/SKILL.md](skills/mapmaker/SKILL.md). Link it where your agent looks for skills:
+```sh
+ln -s "$PWD/skills/mapmaker" ~/.claude/skills/mapmaker               # Claude Code
+ln -s "$PWD/skills/mapmaker" ~/.config/opencode/skill/mapmaker       # opencode
+```
+The `mapmaker` command must be on the agent's PATH (activate the venv, or `pipx install -e .`).
+
+## How it works
+- `mapmaker/model.py` parses and validates the XML (the only code that understands the schema).
+- `mapmaker/render.py` turns the model into SVG; the GUI shows it, and PNG export rasterises the same SVG.
+- `mapmaker/server.py` serves the GUI, writes edits atomically, and rejects stale writes (HTTP 409) so a GUI
+  edit never overwrites an agent's change; the GUI then reloads and replays its edit.
+- `mapmaker/web/` is the plain-JS GUI; `manipulators.js` implements the editing handles that classes declare.
+
+Design decisions and the roadmap are in [docs/PLAN.md](docs/PLAN.md).
+
+## Test
+```sh
+.venv/bin/pip install pytest && .venv/bin/python -m pytest
+```

@@ -1,0 +1,518 @@
+"""Map XML -> model, validation, and canonical writing. The only place that understands the schema."""
+from __future__ import annotations
+
+import hashlib
+import os
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+from xml.parsers import expat
+
+VERSION = "1"
+
+# Built-in base classes. New special-rule bases are new entries here (plus their manipulators in web/manipulators.js).
+BASES = {"object": {"extends": None, "params": [], "manipulators": ["move", "rotate"]}}
+FUTURE_BASES = {"scalable", "polygon"}  # reserved names: "not supported yet" instead of "unknown"
+# Manipulators for non-class elements, served to the GUI alongside the classes.
+ELEMENT_MANIPULATORS = {
+    "room": ["move", "vertices"], "area": ["move", "vertices"], "line": ["move", "vertices"],
+    "door": ["move", "segment_ends"], "label": ["move"],
+}
+OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc"}
+
+
+# ---------- parsing with line numbers ----------
+
+def parse_xml(text: str | bytes):
+    """Parse keeping comments; returns (root, {element: line})."""
+    tb = ET.TreeBuilder(insert_comments=True)
+    lines = {}
+    p = expat.ParserCreate()
+
+    def start(tag, attrs):
+        lines[tb.start(tag, attrs)] = p.CurrentLineNumber
+
+    p.StartElementHandler = start
+    p.EndElementHandler = tb.end
+    p.CharacterDataHandler = tb.data
+    p.CommentHandler = tb.comment
+    try:
+        p.Parse(text, True)
+    except expat.ExpatError as e:
+        raise ValueError(f"line {e.lineno}: XML syntax error: {expat.ErrorString(e.code)}") from None
+    return tb.close(), lines
+
+
+def canonical(text: str | bytes) -> str:
+    """Re-indent one element per line so diffs stay clean and agents get short lines. Raises ValueError."""
+    root, _ = parse_xml(text)
+    _strip_ws(root)
+    ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="unicode") + "\n"
+
+
+def _strip_ws(el):
+    for c in el:
+        if c.tail is not None and not c.tail.strip():
+            c.tail = None
+        _strip_ws(c)
+    if len(el) and el.text is not None and not el.text.strip():
+        el.text = None
+
+
+def write_atomic(path: Path, text: str):
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def file_hash(path: Path) -> str:
+    return hashlib.sha1(path.read_bytes()).hexdigest()
+
+
+# ---------- model ----------
+
+@dataclass
+class Report:
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Material:
+    id: str
+    src: Path
+    tile: str  # "1d" | "2d"
+    size: float | None  # 2d: cells per tile edge; 1d: tile length in cells (None = keep aspect)
+    thickness: float
+    desc: str
+    file: Path
+
+
+@dataclass
+class Sprite:
+    x: float
+    y: float
+    w: float
+    h: float
+    variants: list[Path]
+
+
+@dataclass
+class Klass:
+    id: str
+    extends: str
+    desc: str
+    sprites: list[Sprite]
+    props: dict
+    blocks_movement: bool
+    blocks_sight: bool
+    light: tuple[float, str] | None
+    file: Path
+    chain: list[str] = field(default_factory=list)
+    manipulators: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Room:
+    idx: int
+    id: str
+    floor: str
+    wall: str
+    points: list[tuple[float, float]]
+    flip: bool
+    desc: str
+
+
+@dataclass
+class Door:
+    idx: int
+    kind: str
+    a: tuple[float, float]
+    b: tuple[float, float]
+    desc: str
+
+
+@dataclass
+class Area:
+    idx: int
+    material: str
+    points: list[tuple[float, float]]
+
+
+@dataclass
+class Line:
+    idx: int
+    material: str
+    points: list[tuple[float, float]]
+    flip: bool
+
+
+@dataclass
+class Obj:
+    idx: int
+    cls: str
+    x: float
+    y: float
+    rot: float
+    scale: float
+    flip: bool
+    variant: int | None
+    desc: str
+    params: dict
+
+
+@dataclass
+class Label:
+    idx: int
+    x: float
+    y: float
+    text: str
+    size: float
+
+
+@dataclass
+class Layer:
+    idx: int
+    id: str
+    name: str
+    visible: bool
+    locked: bool
+    gm: bool
+    items: list
+
+
+@dataclass
+class Map:
+    path: Path
+    name: str = ""
+    width: float = 20
+    height: float = 15
+    ppc: int = 100
+    background_color: str = "#000000"
+    background_material: str | None = None
+    materials: dict[str, Material] = field(default_factory=dict)
+    classes: dict[str, Klass] = field(default_factory=dict)
+    rooms: list[Room] = field(default_factory=list)
+    doors: list[Door] = field(default_factory=list)
+    layers: list[Layer] = field(default_factory=list)
+    includes: list[Path] = field(default_factory=list)
+
+    @property
+    def root_dir(self) -> Path:
+        return self.path.parent
+
+
+# ---------- loading ----------
+
+class _Ctx:
+    def __init__(self, path: Path, lines, report: Report):
+        self.path, self.lines, self.r = path, lines, report
+
+    def where(self, el):
+        return f"{self.path.name}:{self.lines.get(el, '?')} <{el.tag}>"
+
+    def err(self, el, msg):
+        self.r.errors.append(f"{self.where(el)}: {msg}")
+
+    def warn(self, el, msg):
+        self.r.warnings.append(f"{self.where(el)}: {msg}")
+
+    def num(self, el, attr, default=None):
+        v = el.get(attr)
+        if v is None:
+            if default is None:
+                self.err(el, f"missing attribute '{attr}'")
+                return 0.0
+            return default
+        try:
+            return float(v)
+        except ValueError:
+            self.err(el, f"'{attr}' must be a number, got {v!r}")
+            return default if default is not None else 0.0
+
+    def bool(self, el, attr, default=False):
+        v = el.get(attr)
+        if v is None:
+            return default
+        if v in ("true", "false"):
+            return v == "true"
+        self.err(el, f"'{attr}' must be true or false, got {v!r}")
+        return default
+
+    def point(self, el, attr):
+        pts = self.points(el, attr, minimum=1)
+        return pts[0] if pts else (0.0, 0.0)
+
+    def points(self, el, attr="points", minimum=2):
+        raw = el.get(attr)
+        if raw is None:
+            self.err(el, f"missing attribute '{attr}'")
+            return []
+        try:
+            pts = [tuple(float(c) for c in p.split(",")) for p in raw.split()]
+            if any(len(p) != 2 for p in pts):
+                raise ValueError
+        except ValueError:
+            self.err(el, f"'{attr}' must look like 'x,y x,y ...', got {raw!r}")
+            return []
+        if len(pts) < minimum:
+            self.err(el, f"'{attr}' needs at least {minimum} points")
+        return pts
+
+    def src(self, el, attr="src"):
+        raw = el.get(attr)
+        if not raw:
+            self.err(el, f"missing attribute '{attr}'")
+            return None
+        p = (self.path.parent / raw).resolve()
+        if not p.is_relative_to(self.root.resolve()):
+            self.err(el, f"'{raw}' points outside the project folder")
+            return None
+        if not p.is_file():
+            self.err(el, f"file not found: {raw}")
+            return None
+        return p
+
+
+def _element_index(root):
+    """Document-order index over elements (comments excluded); matches the browser's getElementsByTagName('*')."""
+    return {el: i for i, el in enumerate(e for e in root.iter() if isinstance(e.tag, str))}
+
+
+def _parse_defs(root, ctx: _Ctx, m: Map):
+    seen = set()
+    for sec in root:
+        if sec.tag == "materials":
+            for el in sec:
+                if not isinstance(el.tag, str):
+                    continue
+                if el.tag != "material":
+                    ctx.warn(el, "unknown element, ignored")
+                    continue
+                mid = el.get("id")
+                if not mid:
+                    ctx.err(el, "missing attribute 'id'")
+                    continue
+                if ("m", mid) in seen:
+                    ctx.err(el, f"duplicate material id '{mid}'")
+                seen.add(("m", mid))
+                tile = el.get("tile", "2d")
+                if tile not in ("1d", "2d"):
+                    ctx.err(el, f"'tile' must be 1d or 2d, got {tile!r}")
+                src = ctx.src(el)
+                size = ctx.num(el, "size", -1.0)
+                m.materials[mid] = Material(mid, src, tile, None if size <= 0 else size,
+                                            ctx.num(el, "thickness", 0.25), el.get("desc", ""), ctx.path)
+        elif sec.tag == "classes":
+            for el in sec:
+                if not isinstance(el.tag, str):
+                    continue
+                if el.tag != "class":
+                    ctx.warn(el, "unknown element, ignored")
+                    continue
+                k = _parse_class(el, ctx)
+                if k:
+                    if ("c", k.id) in seen:
+                        ctx.err(el, f"duplicate class id '{k.id}'")
+                    seen.add(("c", k.id))
+                    m.classes[k.id] = k
+
+
+def _parse_class(el, ctx: _Ctx):
+    cid = el.get("id")
+    if not cid:
+        ctx.err(el, "missing attribute 'id'")
+        return None
+    ext = el.get("extends", "object")
+    if ext in FUTURE_BASES:
+        ctx.err(el, f"extends='{ext}' is not supported yet")
+    if not el.get("desc"):
+        ctx.warn(el, f"class '{cid}' has no desc; agents use it to pick the right class and orientation")
+    sprites, props, light = [], {}, None
+    for c in el:
+        if not isinstance(c.tag, str):
+            continue
+        if "if" in c.attrib:
+            ctx.err(c, "conditional parts (if=...) are not supported yet")
+        if c.tag == "sprite":
+            w, h = ctx.num(c, "w", 1.0), ctx.num(c, "h", 1.0)
+            variants = [ctx.src(v) for v in c if v.tag == "variant"]
+            if c.get("src"):  # shorthand: single variant
+                variants.insert(0, ctx.src(c))
+            if not variants:
+                ctx.err(c, "sprite needs a src or at least one <variant src=...>")
+            sprites.append(Sprite(ctx.num(c, "x", -w / 2), ctx.num(c, "y", -h / 2), w, h,
+                                  [v for v in variants if v]))
+        elif c.tag == "prop":
+            if not c.get("key"):
+                ctx.err(c, "missing attribute 'key'")
+            props[c.get("key", "")] = (c.text or "").strip()
+        elif c.tag == "light":
+            light = (ctx.num(c, "radius"), c.get("color", "#ffffff"))
+        elif c.tag in ("param", "area", "line"):
+            ctx.err(c, f"<{c.tag}> inside a class is not supported yet")
+        else:
+            ctx.warn(c, "unknown element, ignored")
+    return Klass(cid, ext, el.get("desc", ""), sprites, props, ctx.bool(el, "blocks_movement"),
+                 ctx.bool(el, "blocks_sight"), light, ctx.path)
+
+
+def _resolve_classes(m: Map, r: Report):
+    # MVP: only built-in bases; user-class chains arrive with composite classes.
+    for k in m.classes.values():
+        chain, b = [], k.extends
+        while b in BASES:
+            chain.append(b)
+            b = BASES[b]["extends"]
+        if k.extends not in BASES and k.extends not in FUTURE_BASES:
+            r.errors.append(f"{k.file.name}: class '{k.id}' extends unknown base '{k.extends}'")
+        k.chain = chain
+        k.manipulators = [mp for base in reversed(chain) for mp in BASES[base]["manipulators"]]
+
+
+def load(path: str | Path) -> tuple[Map, Report]:
+    path = Path(path).resolve()
+    r = Report()
+    m = Map(path)
+    try:
+        root, lines = parse_xml(path.read_bytes())
+    except (OSError, ValueError) as e:
+        r.errors.append(f"{path.name}: {e}")
+        return m, r
+    ctx = _Ctx(path, lines, r)
+    ctx.root = path.parent
+    if root.tag != "map":
+        ctx.err(root, "root element must be <map>")
+        return m, r
+    if root.get("version") != VERSION:
+        ctx.err(root, f"version must be '{VERSION}' (got {root.get('version')!r})")
+    m.name = root.get("name", path.stem)
+    m.width, m.height = ctx.num(root, "width", 20.0), ctx.num(root, "height", 15.0)
+    m.ppc = int(ctx.num(root, "ppc", 100.0))
+    idx = _element_index(root)
+
+    # includes first, so local definitions override library ones
+    for inc in root.findall("include"):
+        p = ctx.src(inc)
+        if not p:
+            continue
+        m.includes.append(p)
+        try:
+            lroot, llines = parse_xml(p.read_bytes())
+        except ValueError as e:
+            r.errors.append(f"{p.name}: {e}")
+            continue
+        lctx = _Ctx(p, llines, r)
+        lctx.root = path.parent
+        if lroot.tag != "library":
+            lctx.err(lroot, "root element of an included file must be <library>")
+            continue
+        _parse_defs(lroot, lctx, m)
+    _parse_defs(root, ctx, m)
+    _resolve_classes(m, r)
+
+    ids = {}
+
+    def claim(el):
+        i = el.get("id")
+        if i:
+            if i in ids:
+                ctx.err(el, f"duplicate id '{i}' (also used on line {ids[i]})")
+            ids[i] = lines.get(el)
+
+    def need_mat(el, attr, tile, optional=False):
+        mid = el.get(attr)
+        if mid is None:
+            if not optional:
+                ctx.err(el, f"missing attribute '{attr}'")
+            return mid
+        mat = m.materials.get(mid)
+        if not mat:
+            ctx.err(el, f"unknown material '{mid}'")
+        elif mat.tile != tile:
+            ctx.err(el, f"material '{mid}' is {mat.tile}, but {attr} needs a {tile} material")
+        return mid
+
+    for el in root:
+        if not isinstance(el.tag, str) or el.tag in ("include", "materials", "classes"):
+            continue
+        if el.tag == "base":
+            for c in el:
+                if not isinstance(c.tag, str):
+                    continue
+                claim(c)
+                if c.tag == "background":
+                    m.background_color = c.get("color", "#000000")
+                    m.background_material = need_mat(c, "material", "2d", optional=True)
+                elif c.tag == "room":
+                    if "merge" in c.attrib:
+                        ctx.err(c, "merge=... is not supported yet")
+                    m.rooms.append(Room(idx[c], c.get("id", ""), need_mat(c, "floor", "2d", True),
+                                        need_mat(c, "wall", "1d", True), ctx.points(c, minimum=3),
+                                        ctx.bool(c, "flip"), c.get("desc", "")))
+                elif c.tag == "door":
+                    kind = c.get("kind", "door")
+                    if kind not in ("door", "opening"):
+                        ctx.err(c, f"'kind' must be door or opening, got {kind!r}")
+                    m.doors.append(Door(idx[c], kind, ctx.point(c, "from"), ctx.point(c, "to"), c.get("desc", "")))
+                else:
+                    ctx.warn(c, "unknown element, ignored")
+        elif el.tag == "layer":
+            claim(el)
+            lay = Layer(idx[el], el.get("id", ""), el.get("name", el.get("id", "")), ctx.bool(el, "visible", True),
+                        ctx.bool(el, "locked"), ctx.bool(el, "gm"), [])
+            for c in el:
+                if not isinstance(c.tag, str):
+                    continue
+                claim(c)
+                if c.tag == "area":
+                    lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3)))
+                elif c.tag == "line":
+                    lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c), ctx.bool(c, "flip")))
+                elif c.tag == "obj":
+                    cid = c.get("class")
+                    k = m.classes.get(cid)
+                    if not k:
+                        ctx.err(c, f"unknown class '{cid}'")
+                    params = {a: v for a, v in c.attrib.items() if a not in OBJ_RESERVED}
+                    if params:
+                        ctx.err(c, f"unknown attribute(s) {sorted(params)}; class parameters are not supported yet")
+                    variant = c.get("variant")
+                    if variant is not None:
+                        variant = int(ctx.num(c, "variant"))
+                        n = len(k.sprites[0].variants) if k and k.sprites else 0
+                        if not 0 <= variant < max(n, 1):
+                            ctx.err(c, f"variant {variant} out of range (class has {n})")
+                    lay.items.append(Obj(idx[c], cid, ctx.num(c, "x"), ctx.num(c, "y"), ctx.num(c, "rot", 0.0),
+                                         ctx.num(c, "scale", 1.0), ctx.bool(c, "flip"), variant,
+                                         c.get("desc", ""), params))
+                elif c.tag == "label":
+                    lay.items.append(Label(idx[c], ctx.num(c, "x"), ctx.num(c, "y"), c.get("text", ""),
+                                           ctx.num(c, "size", 0.5)))
+                else:
+                    ctx.warn(c, "unknown element, ignored")
+            m.layers.append(lay)
+        else:
+            ctx.warn(el, "unknown element, ignored")
+    return m, r
+
+
+def classes_json(m: Map, url) -> dict:
+    """Resolved class info for the GUI; `url(path)` turns an asset path into a fetchable URL."""
+    rel = lambda p: p.relative_to(m.root_dir).as_posix()
+    return {
+        "bases": BASES,
+        "elements": ELEMENT_MANIPULATORS,
+        "classes": {k.id: {
+            "file": rel(k.file), "desc": k.desc, "extends": k.extends, "chain": k.chain,
+            "manipulators": k.manipulators, "params": [], "props": k.props,
+            "blocks_movement": k.blocks_movement, "blocks_sight": k.blocks_sight,
+            "light": k.light and {"radius": k.light[0], "color": k.light[1]},
+            "sprites": [{"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}
+                        for s in k.sprites],
+        } for k in m.classes.values()},
+        "materials": {mt.id: {"file": rel(mt.file), "tile": mt.tile, "src": mt.src and url(mt.src),
+                              "size": mt.size, "thickness": mt.thickness, "desc": mt.desc}
+                      for mt in m.materials.values()},
+    }

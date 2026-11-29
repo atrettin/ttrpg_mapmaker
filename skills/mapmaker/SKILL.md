@@ -1,0 +1,101 @@
+---
+name: mapmaker
+description: Create and edit tabletop RPG battlemaps stored as Map Maker XML (*.map.xml + library.xml). Use when the user asks to build, fill, rearrange or check a battlemap, add rooms/doors/furniture, import sprites or textures, or export a map to PNG or Universal VTT (.dd2vtt).
+---
+
+# Map Maker
+
+A map is plain XML that you edit directly. The user may have the GUI (`mapmaker serve`) open on the same
+file; it reloads automatically when you write, so make focused edits, not whole-file rewrites of unrelated parts.
+
+## Workflow
+1. Read the map file **and** the `library.xml` it includes. Class and material `desc` attributes tell you what each
+   thing is and which way it faces. Pick classes by their desc, not by guessing from the id.
+2. Edit the XML. For many repetitive elements (rows of chairs, rocks), writing a short script that prints the
+   `<obj>` lines is fine, but paste them into the right `<layer>`.
+3. Run `mapmaker check <map.xml>` after every edit and fix all errors. Warnings mean missing descs.
+4. Optional: `mapmaker render <map.xml> -o /tmp/preview.png --grid` if you can look at images. Not required:
+   the XML is the truth, and reasoning over coordinates is usually enough.
+
+## Coordinates
+- Units are **grid cells**. Origin is top-left, x grows right, **y grows down**. Fractions are allowed.
+- `<obj x y>` is the object's anchor, which is the **centre** of its sprite by default. A 1×1 object filling cell (3,4) is
+  `x="3.5" y="4.5"`. A 2×2 object covering cells 3–4 × 4–5 is `x="4" y="5"`.
+- `rot` is in degrees, **clockwise**, around the anchor. Convention: at `rot="0"` an object's front faces **+y (down)**,
+  unless its class desc says otherwise. To face up (toward smaller y) use `rot="180"`, right is `270`, left is `90`.
+- Room/area/line vertices usually sit on integer grid points.
+
+## File layout
+```
+project/
+  library.xml       <library><materials>…</materials><classes>…</classes></library>  (shared by all maps)
+  main.map.xml      a map; more *.map.xml for more maps/floors
+  assets/           images
+```
+
+## Schema (version 1)
+```xml
+<map version="1" name="Cinema" width="32" height="18" ppc="100">    <!-- size in cells; ppc = export px per cell -->
+  <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
+  <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
+  <base>
+    <background color="#1b1b1b"/>                                    <!-- or material="<2d material>" -->
+    <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
+    <door kind="door" from="21,8" to="21,10"/>                       <!-- kind: door | opening -->
+  </base>
+  <layer id="furniture" name="Furniture" visible="true" locked="false">   <!-- drawn in document order -->
+    <obj class="chair" x="6.5" y="6.5" rot="180"/>
+    <area material="rug" points="24,8 28,8 28,12 24,12"/>          <!-- 2D-tiled polygon, no walls -->
+    <line material="curtain" points="5,2.8 17,2.8" flip="true"/>   <!-- 1D-tiled polyline -->
+    <label x="26" y="12" text="Lobby" size="0.6"/>
+  </layer>
+  <layer id="gm" name="GM notes" gm="true"> … </layer>             <!-- GM-only content (labels, secrets) -->
+</map>
+```
+Library definitions:
+```xml
+<material id="carpet" src="assets/carpet.png" tile="2d" size="2" desc="..."/>      <!-- size: cells per tile -->
+<material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" desc="..."/>  <!-- 1d: walls and lines -->
+<class id="chair" blocks_movement="true" blocks_sight="false" desc="What it is; which way its front faces at rot=0.">
+  <sprite w="1" h="1">                                <!-- size in cells; centred on the anchor unless x/y given -->
+    <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->
+    <variant src="assets/chair_b.png"/>
+  </sprite>
+  <light radius="4" color="#ffcc88"/>                 <!-- optional; exported to .dd2vtt -->
+  <prop key="material">velvet</prop>                  <!-- free-form notes -->
+</class>
+```
+
+### Rules worth knowing
+- **Rooms**: each `<room>` polygon gets a floor fill and walls along all of its edges. Walls automatically face
+  *into* the room (the top edge of a 1D image is its "front"); `flip="true"` on a room makes them face out. Overlapping
+  rooms are **not** merged: draw an L-shape as one polygon. Two rooms sharing an edge both draw that wall; that's fine.
+- **Doors** must lie exactly on a room edge. They cut that wall (in every room that has the edge). `opening` = gap only.
+- **Lines**: the front of the 1D image faces the left of the direction of travel (first point → last). `flip="true"`
+  turns it to the other side. Example: a line drawn left-to-right faces up; add flip to face down.
+- **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
+- **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
+  on each side, so keep objects at least thickness/2 inside a room's edge.
+- `desc` may go on any element. Put it on instances that matter to the story ("trapped chest"). When a bulk edit
+  removes elements that carry a `desc` or `id`, carry that information over to their replacements or ask the user.
+- `check` validates structure and references only. It does **not** detect overlapping objects, objects inside walls or
+  objects outside rooms, so verify layouts by reasoning over coordinates (sprite size = footprint).
+- Any element may have an `id`. On `<obj>` everything except `class`, `x`, `y` is optional (`rot` defaults to 0).
+- Writing the whole file is fine; the GUI reloads after any change and recovers on its next poll if it caught a half-written file.
+- `variant="N"` on an `<obj>` pins a specific variant (0-based). Optional: `scale`, `flip="true"` (mirror), `id`.
+- **Not supported yet** (check rejects them): `extends` other than `object`, `<param>`, `if=`, area/line inside a class,
+  `merge=` on rooms, unknown `<obj>` attributes. Don't invent attributes. Unknown elements are ignored with a warning.
+
+## CLI
+```
+mapmaker new <dir>                                  # scaffold a project
+mapmaker check <map.xml>                            # validate; exit 1 on errors (file:line in messages)
+mapmaker render <map.xml> -o out.png [--grid]
+mapmaker export <map.xml> -o out.dd2vtt             # Foundry / Roll20 importers read this
+mapmaker asset add <image> --kind floor|wall|line|sprite [--id ID] [--desc "..."] [--seamless 1d|2d]
+                   [--trim] [--width CELLS] [--thickness CELLS] [--size CELLS] [--class EXISTING] [--map FILE]
+mapmaker serve <map.xml>                            # the GUI, for the human
+```
+`asset add` copies the image into `assets/` and registers it in `library.xml`. Use `--class X` to add another variant
+to class X. If you created an image with your own image tool, import it this way instead of hand-writing paths.
+Always give classes a `--desc` that states what the object is and which way its front faces.

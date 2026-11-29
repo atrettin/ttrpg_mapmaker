@@ -1,0 +1,755 @@
+// Map Maker GUI. The XML file on disk is the truth: every edit mutates a parsed copy of it, PUTs the full
+// text (with the hash it was based on), and re-renders from the server. External edits arrive via polling.
+import { manipulators, manipulatorsFor, fmt, parsePts, fmtPts } from './manipulators.js';
+
+const $ = s => document.querySelector(s);
+const SVGNS = 'http://www.w3.org/2000/svg';
+const BASE = 40; // screen px per cell at zoom 1
+
+const S = {
+  mapPath: null, docs: {}, info: null,
+  tool: 'select', sel: null,            // sel = {idx} in the map file
+  activeLayer: null, stampClass: null, stampRot: 0,
+  floorMat: null, wallMat: null, areaMat: null, lineMat: null,
+  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true,
+  zoom: 1, panX: 20, panY: 20, mouse: null,
+};
+
+// ---------- XML helpers ----------
+const parser = new DOMParser(), serializer = new XMLSerializer();
+const parse = text => parser.parseFromString(text, 'application/xml');
+const ser = doc => serializer.serializeToString(doc);
+const allEls = doc => doc.getElementsByTagName('*');
+const mapDoc = () => S.docs[S.mapPath]?.dom;
+const elAt = idx => allEls(mapDoc())[idx];
+const idxOf = el => Array.prototype.indexOf.call(allEls(el.ownerDocument), el);
+const outer = el => serializer.serializeToString(el);
+
+function locator(el) {
+  return { tag: el.tagName, id: el.getAttribute('id'), idx: idxOf(el), xml: outer(el) };
+}
+// Find the element again in a (possibly freshly reloaded) document.
+function find(doc, loc) {
+  if (loc.id) return doc.querySelector(`${loc.tag}[id="${CSS.escape(loc.id)}"]`);
+  if (['map', 'base'].includes(loc.tag)) return doc.getElementsByTagName(loc.tag)[0] || null;
+  const els = allEls(doc);
+  if (els[loc.idx] && outer(els[loc.idx]) === loc.xml) return els[loc.idx];
+  return Array.prototype.find.call(els, e => e.tagName === loc.tag && outer(e) === loc.xml) || null;
+}
+function uniqueId(doc, prefix) {
+  for (let i = 1; ; i++) if (!doc.querySelector(`[id="${prefix}${i}"]`)) return prefix + i;
+}
+function setAttrs(el, attrs) {
+  for (const [k, v] of Object.entries(attrs)) v === null || v === '' ? el.removeAttribute(k) : el.setAttribute(k, v);
+}
+
+// ---------- server ----------
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'X-Mapmaker': '1', ...(opts.headers || {}) } });
+  let body = null;
+  try { body = await r.json(); } catch { /* non-JSON */ }
+  return { ok: r.ok, status: r.status, body };
+}
+const put = (path, text, hash) => api(`/api/file?path=${encodeURIComponent(path)}`,
+  { method: 'PUT', body: text, headers: { 'If-Match': hash, 'Content-Type': 'application/xml' } });
+
+function setDoc(path, text, hash) {
+  S.docs[path] = { text, hash, dom: parse(text) };
+}
+
+// Apply mutate(doc) to a file and save. mutate returns false to abort, or an element to select.
+// On 409 (the agent wrote the file meanwhile) it reloads and replays the same mutation on the fresh text.
+// Edits run one at a time, so rapid clicks never race each other.
+let queue = Promise.resolve();
+const edit = (path, mutate) => (queue = queue.then(() => editNow(path, mutate)).catch(e => status(String(e), true)));
+async function editNow(path, mutate) {
+  S.busy = true;
+  try {
+    let d = S.docs[path];
+    let doc = parse(d.text), res = mutate(doc);
+    if (res === false) return;
+    let r = await put(path, ser(doc), d.hash);
+    if (r.status === 409) {
+      recordExternal(path, r.body.text, r.body.hash);
+      d = S.docs[path];
+      doc = parse(d.text);
+      res = mutate(doc);
+      if (res === false) { status('The file changed on disk; your edit no longer applies and was dropped.', true); return refresh(); }
+      r = await put(path, ser(doc), d.hash);
+    }
+    if (!r.ok) { status(r.body?.error || `save failed (${r.status})`, true); return refresh(); }
+    S.undo.push({ path, before: d.text, after: r.body.text });
+    S.redo = [];
+    if (res instanceof Element && path === S.mapPath) S.sel = { idx: idxOf(res) };
+    setDoc(path, r.body.text, r.body.hash);
+    await refresh();
+  } finally { S.busy = false; }
+}
+const editEl = (path, loc, fn) => edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; });
+const editSel = fn => S.sel && editEl(S.mapPath, locator(elAt(S.sel.idx)), fn);
+
+function recordExternal(path, text, hash) {
+  const old = S.docs[path];
+  if (old && old.text !== text) S.undo.push({ path, before: old.text, after: text, external: true });
+  // keep the selection on the same element if it still exists
+  if (path === S.mapPath && S.sel && old) {
+    const loc = locator(allEls(old.dom)[S.sel.idx] || old.dom.documentElement);
+    setDoc(path, text, hash);
+    const el = find(S.docs[path].dom, loc);
+    S.sel = el ? { idx: idxOf(el) } : null;
+  } else setDoc(path, text, hash);
+}
+
+async function history(from, to) {
+  const e = from.pop();
+  if (!e) return;
+  const d = S.docs[e.path];
+  const r = await put(e.path, e.before, d.hash);
+  if (!r.ok) { status(r.body?.error || 'undo failed', true); from.push(e); return; }
+  to.push({ path: e.path, before: e.after, after: e.before });
+  setDoc(e.path, r.body.text, r.body.hash);
+  await refresh();
+}
+
+async function poll() {
+  if (S.busy || S.drag) return;
+  const r = await api('/api/state').catch(() => null);
+  if (!r?.ok) return status('Server not reachable', true);
+  S.mapPath = r.body.map;
+  let changed = false;
+  for (const [path, hash] of Object.entries(r.body.files)) {
+    if (S.docs[path]?.hash === hash) continue;
+    const f = await api(`/api/file?path=${encodeURIComponent(path)}`);
+    if (!f.ok) continue;
+    if (S.docs[path]) status(`Reloaded ${path} (changed on disk)`);
+    recordExternal(path, f.body.text, f.body.hash);
+    changed = true;
+  }
+  if (changed) await refresh();
+}
+
+// ---------- view ----------
+async function refresh() {
+  const [svg, info] = await Promise.all([fetch('/api/render.svg').then(r => r.text()), api('/api/classes')]);
+  if (!info.ok) return status(info.body?.error || 'render failed', true);
+  S.info = info.body;
+  const { width: W, height: H } = S.info.map;
+  $('#map').innerHTML = svg;
+  const svgEl = $('#map svg');
+  if (svgEl) { svgEl.setAttribute('width', W * BASE); svgEl.setAttribute('height', H * BASE); }
+  const ov = $('#overlay');
+  ov.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  ov.setAttribute('width', W * BASE);
+  ov.setAttribute('height', H * BASE);
+  for (const lay of mapDoc().getElementsByTagName('layer')) {  // locked layers ignore clicks
+    const g = svgEl?.querySelector(`[data-layer="${CSS.escape(lay.getAttribute('id') || '')}"]`);
+    if (g && lay.getAttribute('locked') === 'true') g.style.pointerEvents = 'none';
+  }
+  if (S.sel && !elAt(S.sel.idx)) S.sel = null;
+  renderPanels();
+  drawOverlay();
+}
+
+function fitView() {
+  const r = vp.getBoundingClientRect(), { width: W, height: H } = S.info.map;
+  S.zoom = Math.min(r.width / (W * BASE), r.height / (H * BASE)) * 0.95;
+  S.panX = (r.width - W * BASE * S.zoom) / 2;
+  S.panY = (r.height - H * BASE * S.zoom) / 2;
+  applyView();
+}
+
+function applyView() {
+  $('#world').style.transform = `translate(${S.panX}px, ${S.panY}px) scale(${S.zoom})`;
+  drawOverlay();
+}
+
+function status(msg, isError = false) {
+  const el = $('#status');
+  el.textContent = msg;
+  el.className = isError ? 'error' : '';
+}
+
+function svgEl(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent?.appendChild(e);
+  return e;
+}
+
+const px = n => n / (BASE * S.zoom); // screen pixels -> cells
+
+function drawOverlay(preview) {
+  const ov = $('#overlay');
+  if (!S.info) return;
+  ov.replaceChildren();
+  const { width: W, height: H } = S.info.map;
+  if (S.grid) {
+    const g = svgEl('g', { stroke: '#fff', 'stroke-opacity': 0.18, 'stroke-width': px(1) }, ov);
+    for (let x = 0; x <= W; x++) svgEl('line', { x1: x, y1: 0, x2: x, y2: H }, g);
+    for (let y = 0; y <= H; y++) svgEl('line', { x1: 0, y1: y, x2: W, y2: y }, g);
+  }
+  const outline = { fill: 'none', stroke: '#4af', 'stroke-width': px(2) };
+  const el = S.sel && elAt(S.sel.idx);
+  if (el) {
+    const tmp = el.cloneNode(true);  // preview geometry = element with the dragged attributes applied
+    if (preview) setAttrs(tmp, preview);
+    drawGeometry(ov, tmp, outline);
+    const ctx = { radius: objRadius(tmp) };
+    for (const name of manipulatorsFor(el, S.info)) {
+      for (const h of manipulators[name].handles(tmp, ctx)) {
+        svgEl('circle', {
+          cx: h.x, cy: h.y, r: px(h.minor ? 4 : 6), fill: h.minor ? '#4af8' : '#fff', stroke: '#4af',
+          'stroke-width': px(2), 'data-handle': `${name}:${h.id}`,
+        }, ov);
+      }
+    }
+  }
+  if (S.draw) {  // room/area/line being drawn
+    const pts = [...S.draw.pts, ...(S.mouse ? [[S.mouse.x, S.mouse.y]] : [])];
+    if (S.draw.rect) {
+      const [a, b] = S.draw.rect;
+      svgEl('rect', { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(b[0] - a[0]), height: Math.abs(b[1] - a[1]), ...outline, 'stroke-dasharray': px(6) }, ov);
+    } else if (pts.length) {
+      svgEl('polyline', { points: fmtPts(pts), ...outline, 'stroke-dasharray': px(6) }, ov);
+      for (const [x, y] of S.draw.pts) svgEl('circle', { cx: x, cy: y, r: px(4), fill: '#4af' }, ov);
+    }
+  }
+  if (S.tool === 'stamp' && S.stampClass && S.mouse) {  // ghost of the next instance
+    const k = S.info.classes[S.stampClass], s = k?.sprites[0], p = stampPos(S.mouse);
+    if (s?.variants[0]) {
+      const g = svgEl('g', { transform: `translate(${p.x},${p.y}) rotate(${S.stampRot})`, opacity: 0.6 }, ov);
+      svgEl('image', { href: s.variants[0], x: s.x, y: s.y, width: s.w, height: s.h, preserveAspectRatio: 'none' }, g);
+    }
+  }
+}
+
+function objRadius(el) {
+  if (el.tagName !== 'obj') return 0.5;
+  const s = S.info.classes[el.getAttribute('class')]?.sprites[0];
+  return s ? Math.max(s.w, s.h) / 2 * (+el.getAttribute('scale') || 1) : 0.5;
+}
+
+function drawGeometry(ov, el, style) {
+  const t = el.tagName;
+  if (el.hasAttribute('points')) {
+    svgEl(t === 'line' ? 'polyline' : 'polygon', { points: el.getAttribute('points'), ...style }, ov);
+  } else if (t === 'door') {
+    const [[ax, ay]] = parsePts(el.getAttribute('from')), [[bx, by]] = parsePts(el.getAttribute('to'));
+    svgEl('line', { x1: ax, y1: ay, x2: bx, y2: by, ...style, 'stroke-width': px(5) }, ov);
+  } else if (t === 'obj') {
+    const s = S.info.classes[el.getAttribute('class')]?.sprites[0] || { x: -0.5, y: -0.5, w: 1, h: 1 };
+    const sc = +el.getAttribute('scale') || 1;
+    svgEl('rect', {
+      x: s.x, y: s.y, width: s.w, height: s.h, ...style, 'stroke-width': px(2) / sc,
+      transform: `translate(${el.getAttribute('x')},${el.getAttribute('y')}) rotate(${el.getAttribute('rot') || 0}) scale(${sc})`,
+    }, ov);
+  } else if (t === 'label') {
+    svgEl('circle', { cx: el.getAttribute('x'), cy: el.getAttribute('y'), r: px(8), ...style }, ov);
+  }
+}
+
+// ---------- panels ----------
+function renderPanels() {
+  const doc = mapDoc(), root = doc.documentElement;
+  $('#title').textContent = root.getAttribute('name') || S.mapPath;
+  const layers = [...doc.getElementsByTagName('layer')];
+  if (!S.activeLayer || (S.activeLayer !== 'base' && !layers.some(l => l.getAttribute('id') === S.activeLayer)))
+    S.activeLayer = layers.at(-1)?.getAttribute('id') || 'base';
+
+  // layers, topmost first
+  const ul = $('#layers');
+  ul.replaceChildren();
+  const row = (label, id, el) => {
+    const li = document.createElement('li');
+    li.className = S.activeLayer === id ? 'active' : '';
+    li.innerHTML = `<span class="name"></span>`;
+    li.querySelector('.name').textContent = label;
+    li.title = el?.getAttribute('desc') || (id === 'base' ? 'Rooms, doors and background' : '');
+    li.onclick = () => { S.activeLayer = id; renderPanels(); };
+    if (el) {
+      const loc = locator(el);
+      const btn = (text, title, on, fn) => {
+        const b = document.createElement('button');
+        b.textContent = text; b.title = title; b.className = on ? '' : 'off';
+        b.onclick = e => { e.stopPropagation(); fn(); };
+        li.appendChild(b);
+      };
+      btn('👁', 'Show/hide', el.getAttribute('visible') !== 'false',
+        () => editEl(S.mapPath, loc, l => setAttrs(l, { visible: l.getAttribute('visible') === 'false' ? null : 'false' })));
+      btn('🔒', 'Lock/unlock', el.getAttribute('locked') === 'true',
+        () => editEl(S.mapPath, loc, l => setAttrs(l, { locked: l.getAttribute('locked') === 'true' ? null : 'true' })));
+      btn('↑', 'Move up (drawn later)', true, () => editEl(S.mapPath, loc, l => {
+        let n = l.nextElementSibling; while (n && n.tagName !== 'layer') n = n.nextElementSibling;
+        if (!n) return false; n.after(l);
+      }));
+      btn('↓', 'Move down (drawn earlier)', true, () => editEl(S.mapPath, loc, l => {
+        let p = l.previousElementSibling; while (p && p.tagName !== 'layer') p = p.previousElementSibling;
+        if (!p) return false; p.before(l);
+      }));
+      btn('✕', 'Delete layer', true, () => {
+        if (confirm(`Delete layer "${label}" and everything on it?`)) editEl(S.mapPath, loc, l => { l.remove(); return true; });
+      });
+      li.ondblclick = () => {
+        const name = prompt('Layer name', label);
+        if (name) editEl(S.mapPath, loc, l => setAttrs(l, { name }));
+      };
+    }
+    ul.appendChild(li);
+  };
+  for (const l of layers.reverse()) row(l.getAttribute('name') || l.getAttribute('id') || 'layer', l.getAttribute('id'), l);
+  row('Base (rooms & doors)', 'base', null);
+
+  // background
+  const bg = doc.querySelector('base > background');
+  $('#bg-color').value = /^#[0-9a-f]{6}$/i.test(bg?.getAttribute('color') || '') ? bg.getAttribute('color') : '#000000';
+  const bgSel = $('#bg-material');
+  bgSel.replaceChildren(new Option('no texture', ''));
+  for (const [id, m] of Object.entries(S.info.materials)) if (m.tile === '2d') bgSel.add(new Option(id, id));
+  bgSel.value = bg?.getAttribute('material') || '';
+
+  // materials
+  const mats = $('#materials');
+  mats.replaceChildren();
+  for (const [id, m] of Object.entries(S.info.materials)) {
+    const li = document.createElement('li');
+    li.title = m.desc || '';
+    li.innerHTML = `<img alt=""><span class="name"></span>`;
+    li.querySelector('img').src = m.src || '';
+    li.querySelector('.name').textContent = `${id} (${m.tile})`;
+    const b = (text, title, fn) => {
+      const x = document.createElement('button'); x.textContent = text; x.title = title; x.onclick = fn; li.appendChild(x);
+    };
+    if (m.tile === '2d') {
+      if (S.floorMat === id) li.classList.add('active');
+      b('Floor', 'Use as floor for new rooms and the selected room', () => pickMaterial('floor', id));
+      b('Area', 'Draw an area with this material', () => { S.areaMat = id; setTool('area'); });
+    } else {
+      if (S.wallMat === id) li.classList.add('active');
+      b('Wall', 'Use as wall for new rooms and the selected room', () => pickMaterial('wall', id));
+      b('Line', 'Draw a line with this material', () => { S.lineMat = id; setTool('line'); });
+    }
+    mats.appendChild(li);
+  }
+  $('#cur-floor').textContent = S.floorMat || '–';
+  $('#cur-wall').textContent = S.wallMat || '–';
+
+  // classes
+  const cls = $('#classes'), impCls = $('#imp-class');
+  cls.replaceChildren();
+  impCls.replaceChildren(new Option('new class', ''));
+  for (const [id, k] of Object.entries(S.info.classes)) {
+    const li = document.createElement('li');
+    li.title = k.desc || '(no description)';
+    li.className = S.stampClass === id && S.tool === 'stamp' ? 'active' : '';
+    li.innerHTML = `<img alt=""><span class="name"></span>`;
+    li.querySelector('img').src = k.sprites[0]?.variants[0] || '';
+    li.querySelector('.name').textContent = id;
+    li.onclick = () => { S.stampClass = id; setTool('stamp'); };
+    cls.appendChild(li);
+    impCls.add(new Option(`add variant to ${id}`, id));
+  }
+
+  // messages
+  const msgs = $('#messages');
+  msgs.replaceChildren();
+  for (const [kind, list] of [['error', S.info.errors], ['warning', S.info.warnings]]) {
+    for (const m of list) {
+      const li = document.createElement('li'); li.className = kind; li.textContent = m; msgs.appendChild(li);
+    }
+  }
+  if (!msgs.children.length) msgs.innerHTML = '<li class="hint">No problems.</li>';
+
+  renderInspector();
+  $('#undo').disabled = !S.undo.length;
+  $('#redo').disabled = !S.redo.length;
+}
+
+function pickMaterial(kind, id) {
+  if (kind === 'floor') S.floorMat = id; else S.wallMat = id;
+  const el = S.sel && elAt(S.sel.idx);
+  if (el?.tagName === 'room') editSel(r => setAttrs(r, { [kind]: id }));
+  else renderPanels();
+}
+
+function field(parent, label, value, onChange, multiline = false) {
+  const l = document.createElement('label');
+  l.innerHTML = '<span></span>';
+  l.firstChild.textContent = label;
+  const input = document.createElement(multiline ? 'textarea' : 'input');
+  input.value = value ?? '';
+  input.onchange = () => onChange(input.value);
+  l.appendChild(input);
+  parent.appendChild(l);
+}
+
+function renderInspector() {
+  const box = $('#inspector');
+  box.replaceChildren();
+  const el = S.sel && elAt(S.sel.idx);
+  if (!el) { box.innerHTML = '<p class="hint">Nothing selected. Click an element with the Select tool.</p>'; return; }
+  const h = document.createElement('h3');
+  h.textContent = `<${el.tagName}>`;
+  box.appendChild(h);
+  const loc = locator(el);
+  for (const a of el.getAttributeNames()) {
+    field(box, a, el.getAttribute(a), v => editEl(S.mapPath, loc, e => setAttrs(e, { [a]: v })), a === 'desc');
+  }
+  if (!el.hasAttribute('desc')) field(box, 'desc (optional)', '', v => editEl(S.mapPath, loc, e => setAttrs(e, { desc: v })), true);
+  field(box, 'add attribute (name=value)', '', v => {
+    const m = v.match(/^\s*([A-Za-z_][\w.-]*)\s*=\s*(.*)$/);
+    if (m) editEl(S.mapPath, loc, e => setAttrs(e, { [m[1]]: m[2] }));
+    else status('Write it as name=value', true);
+  });
+  if (['room', 'line', 'obj'].includes(el.tagName)) {
+    const b = document.createElement('button');
+    b.textContent = 'Flip side (F)';
+    b.onclick = flipSelected;
+    box.appendChild(b);
+  }
+  if (el.tagName === 'obj') {  // edit the class itself, in whichever file defines it
+    const id = el.getAttribute('class'), k = S.info.classes[id];
+    const h2 = document.createElement('h3');
+    h2.textContent = k ? `Class "${id}" (in ${k.file})` : `Unknown class "${id}"`;
+    box.appendChild(h2);
+    const cdoc = k && S.docs[k.file]?.dom;
+    const cel = cdoc?.querySelector(`class[id="${CSS.escape(id)}"]`);
+    if (cel) {
+      const cloc = locator(cel);
+      for (const a of ['desc', 'blocks_movement', 'blocks_sight']) {
+        field(box, a, cel.getAttribute(a), v => editEl(k.file, cloc, c => setAttrs(c, { [a]: v })), a === 'desc');
+      }
+      for (const [key, val] of Object.entries(k.props)) {
+        const p = document.createElement('p'); p.className = 'hint'; p.textContent = `${key}: ${val}`; box.appendChild(p);
+      }
+    }
+  }
+}
+
+// ---------- tools ----------
+function setTool(t) {
+  S.tool = t;
+  S.draw = null;
+  document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+  $('#viewport').className = `tool-${t}`;
+  $('#door-kind-wrap').style.display = t === 'door' ? '' : 'none';
+  const hints = {
+    select: 'Click to select, drag to move. Drag empty space to pan; Ctrl/Cmd+wheel or pinch to zoom.',
+    room: 'Drag for a rectangle, or click vertices and click the first one (or press Enter) to close. Alt = off-grid.',
+    door: 'Click on a wall to place a door; drag its ends to resize.',
+    area: `Click vertices of an area (${S.areaMat || 'pick a 2D material'}); Enter or click the first vertex to close.`,
+    line: `Click points of a line (${S.lineMat || 'pick a 1D material'}); Enter or double-click to finish.`,
+    stamp: `Click to place "${S.stampClass || 'pick a class'}". R rotates the next instance.`,
+  };
+  status(hints[t]);
+  if (S.info) renderPanels();
+  drawOverlay();
+}
+
+function toCell(e) {
+  const r = $('#overlay').getBoundingClientRect(), { width: W, height: H } = S.info.map;
+  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+}
+const snapPt = (p, free) => (free ? [p.x, p.y] : [Math.round(p.x), Math.round(p.y)]);
+
+function stampPos(p) {
+  const s = S.info.classes[S.stampClass]?.sprites[0] || { w: 1, h: 1 };
+  const odd90 = S.stampRot % 180 !== 0;
+  const [w, h] = odd90 ? [s.h, s.w] : [s.w, s.h];
+  const sn = (v, size) => (Math.round(size) % 2 ? Math.floor(v) + 0.5 : Math.round(v));
+  return { x: sn(p.x, w), y: sn(p.y, h) };
+}
+
+function targetLayer(doc) {
+  const want = S.activeLayer !== 'base' ? S.activeLayer : null;
+  let lay = want && doc.querySelector(`layer[id="${CSS.escape(want)}"]`);
+  lay ||= doc.getElementsByTagName('layer')[0];
+  if (!lay) {
+    lay = doc.createElement('layer');
+    setAttrs(lay, { id: 'objects', name: 'Objects' });
+    doc.documentElement.appendChild(lay);
+  }
+  return lay;
+}
+
+function baseOf(doc) {
+  let base = doc.getElementsByTagName('base')[0];
+  if (!base) {
+    base = doc.createElement('base');
+    doc.documentElement.insertBefore(base, doc.getElementsByTagName('layer')[0] || null);
+  }
+  return base;
+}
+
+function addElement(tag, attrs, where) {
+  return edit(S.mapPath, doc => {
+    const el = doc.createElement(tag);
+    setAttrs(el, attrs);
+    (where === 'base' ? baseOf(doc) : targetLayer(doc)).appendChild(el);
+    return el;
+  });
+}
+
+function finishDrawing() {
+  const d = S.draw;
+  if (!d) return;
+  S.draw = null;
+  const pts = d.pts;
+  if (d.kind === 'line' ? pts.length < 2 : pts.length < 3) { drawOverlay(); return; }
+  if (d.kind === 'room') {
+    edit(S.mapPath, doc => {
+      const el = doc.createElement('room');
+      setAttrs(el, { id: uniqueId(doc, 'room'), floor: S.floorMat, wall: S.wallMat, points: fmtPts(pts) });
+      baseOf(doc).appendChild(el);
+      return el;
+    });
+  } else if (d.kind === 'area') addElement('area', { material: S.areaMat, points: fmtPts(pts) });
+  else addElement('line', { material: S.lineMat, points: fmtPts(pts) });
+}
+
+function placeDoor(p) {
+  let best = null;
+  for (const room of mapDoc().querySelectorAll('base > room')) {
+    const pts = parsePts(room.getAttribute('points'));
+    pts.forEach((a, i) => {
+      const b = pts[(i + 1) % pts.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!len) return;
+      const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+      const t = (p.x - a[0]) * ux + (p.y - a[1]) * uy, dist = Math.abs((p.x - a[0]) * uy - (p.y - a[1]) * ux);
+      if (t >= 0 && t <= len && dist < 0.6 && (!best || dist < best.dist)) best = { a, ux, uy, len, t, dist };
+    });
+  }
+  if (!best) return status('Click closer to a wall to place a door.', true);
+  const half = Math.min(0.5, best.len / 2);
+  const c = Math.min(Math.max(Math.round(best.t - 0.5) + 0.5, half), best.len - half);
+  const at = t => [best.a[0] + best.ux * t, best.a[1] + best.uy * t];
+  addElement('door', { kind: $('#door-kind').value, from: fmtPts([at(c - half)]), to: fmtPts([at(c + half)]) }, 'base');
+}
+
+function flipSelected() {
+  editSel(e => setAttrs(e, { flip: e.getAttribute('flip') === 'true' ? null : 'true' }));
+}
+
+// ---------- pointer ----------
+const vp = $('#viewport');
+
+vp.addEventListener('pointerdown', e => {
+  if (!S.info) return;
+  const p = toCell(e);
+  vp.setPointerCapture(e.pointerId);
+  if (e.button === 1 || e.button === 2) {
+    S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: S.panX, py: S.panY };
+    return;
+  }
+  const handle = e.target.closest?.('[data-handle]');
+  if (handle) {
+    const [name, id] = handle.dataset.handle.split(':');
+    if (e.detail === 2 && manipulators[name].remove) {  // double-click removes a vertex
+      const attrs = manipulators[name].remove(elAt(S.sel.idx), id);
+      if (attrs) editSel(el => setAttrs(el, attrs));
+      return;
+    }
+    S.drag = { kind: 'handle', name, id, start: p, moved: false };
+    return;
+  }
+  if (S.tool === 'select') {
+    const hit = e.target.closest?.('#map [data-idx]');
+    if (hit) {
+      S.sel = { idx: +hit.dataset.idx };
+      renderInspector();
+      drawOverlay();
+      const el = elAt(S.sel.idx);
+      if (manipulatorsFor(el, S.info).includes('move')) S.drag = { kind: 'handle', name: 'move', id: 'body', start: p, moved: false };
+    } else {
+      S.sel = null;
+      renderInspector();
+      drawOverlay();
+      S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: S.panX, py: S.panY };
+    }
+  } else if (['room', 'area', 'line'].includes(S.tool)) {
+    if (S.tool === 'area' && !S.areaMat) return status('Pick a 2D material and press its "Area" button first.', true);
+    if (S.tool === 'line' && !S.lineMat) return status('Pick a 1D material and press its "Line" button first.', true);
+    const q = snapPt(p, e.altKey);
+    S.draw ||= { kind: S.tool, pts: [] };
+    const first = S.draw.pts[0], last = S.draw.pts[S.draw.pts.length - 1];
+    if (first && S.tool !== 'line' && Math.hypot(q[0] - first[0], q[1] - first[1]) < 0.3) return finishDrawing();
+    if (last && Math.hypot(q[0] - last[0], q[1] - last[1]) < 0.01) return S.tool === 'line' ? finishDrawing() : undefined;
+    if (S.tool === 'room' && !S.draw.pts.length) S.drag = { kind: 'rect', start: q };
+    S.draw.pts.push(q);
+    drawOverlay();
+  } else if (S.tool === 'door') placeDoor(p);
+  else if (S.tool === 'stamp') {
+    if (!S.stampClass) return status('Pick a class in the Classes panel first.', true);
+    const q = e.altKey ? p : stampPos(p);
+    addElement('obj', { class: S.stampClass, x: fmt(q.x), y: fmt(q.y), rot: S.stampRot ? String(S.stampRot) : null });
+  }
+});
+
+vp.addEventListener('pointermove', e => {
+  if (!S.info) return;
+  const p = toCell(e);
+  S.mouse = p;
+  const d = S.drag;
+  if (!d) { if (S.draw || S.tool === 'stamp') drawOverlay(); return; }
+  if (d.kind === 'pan') {
+    S.panX = d.px + e.clientX - d.sx; S.panY = d.py + e.clientY - d.sy;
+    return applyView();
+  }
+  if (d.kind === 'rect') {
+    const q = snapPt(p, e.altKey);
+    if (Math.abs(q[0] - d.start[0]) >= 1 || Math.abs(q[1] - d.start[1]) >= 1) S.draw.rect = [d.start, q];
+    return drawOverlay();
+  }
+  if (d.kind === 'handle') {
+    const el = elAt(S.sel.idx);
+    d.attrs = manipulators[d.name].drag(el, { free: e.altKey, radius: objRadius(el) }, d.id, p, d.start);
+    d.moved ||= Math.hypot(p.x - d.start.x, p.y - d.start.y) > 0.1;
+    // live preview: objects move/rotate in place; everything else shows its new outline
+    const g = $(`#map [data-idx="${S.sel.idx}"]`);
+    if (el.tagName === 'obj' && g) {
+      const t = el.cloneNode(); setAttrs(t, d.attrs);
+      const sc = +t.getAttribute('scale') || 1;
+      g.setAttribute('transform', `translate(${t.getAttribute('x')},${t.getAttribute('y')}) rotate(${t.getAttribute('rot') || 0}) scale(${t.getAttribute('flip') === 'true' ? -sc : sc},${sc})`);
+    } else {
+      document.querySelectorAll(`#map [data-idx="${S.sel.idx}"]`).forEach(n => { n.style.opacity = 0.35; });
+    }
+    drawOverlay(d.attrs);
+  }
+});
+
+vp.addEventListener('pointerup', () => {
+  const d = S.drag;
+  S.drag = null;
+  if (!d) return;
+  if (d.kind === 'rect') {
+    if (S.draw?.rect) {
+      const [[ax, ay], [bx, by]] = S.draw.rect;
+      S.draw.pts = [[ax, ay], [bx, ay], [bx, by], [ax, by]];
+      finishDrawing();
+    }
+  } else if (d.kind === 'handle') {
+    if (d.moved && d.attrs) editSel(el => setAttrs(el, d.attrs));
+    else drawOverlay();
+  }
+});
+
+vp.addEventListener('dblclick', () => { if (S.tool === 'line' || S.tool === 'area' || S.tool === 'room') finishDrawing(); });
+vp.addEventListener('contextmenu', e => e.preventDefault());
+
+vp.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {  // pinch or Ctrl/Cmd+wheel: zoom around the cursor
+    const r = vp.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const z = Math.min(8, Math.max(0.1, S.zoom * Math.exp(-e.deltaY * 0.01)));
+    S.panX = mx - (mx - S.panX) * z / S.zoom; S.panY = my - (my - S.panY) * z / S.zoom; S.zoom = z;
+  } else { S.panX -= e.deltaX; S.panY -= e.deltaY; }
+  applyView();
+}, { passive: false });
+
+// ---------- keyboard ----------
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, select')) return;
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? history(S.redo, S.undo) : history(S.undo, S.redo); }
+  if (mod && k === 'y') { e.preventDefault(); return history(S.redo, S.undo); }
+  const el = S.sel && elAt(S.sel.idx);
+  if (mod && k === 'd' && el) {
+    e.preventDefault();
+    return editSel((x, doc) => {
+      const c = x.cloneNode(true);
+      c.removeAttribute('id');
+      x.after(c);
+      setAttrs(c, manipulators.move.drag(c, { free: false }, 'body', { x: 1, y: 1 }, { x: 0, y: 0 }));
+      return c;
+    });
+  }
+  if (mod) return;
+  if (k === 'escape') { S.draw = null; S.sel = null; renderInspector(); return drawOverlay(); }
+  if (k === 'enter') return finishDrawing();
+  const tools = { v: 'select', w: 'room', d: 'door', a: 'area', l: 'line', s: 'stamp' };
+  if (tools[k]) return setTool(tools[k]);
+  if (k === 'g') { S.grid = !S.grid; return drawOverlay(); }
+  if (k === '0') return fitView();
+  if (k === 'r') {
+    const step = e.shiftKey ? -90 : 90;
+    if (S.tool === 'stamp') { S.stampRot = (S.stampRot + step + 360) % 360; return drawOverlay(); }
+    if (el?.tagName === 'obj') return editSel(x => setAttrs(x, { rot: fmt(((+x.getAttribute('rot') || 0) + step + 360) % 360) }));
+  }
+  if (k === 'f' && el) return flipSelected();
+  if ((k === 'delete' || k === 'backspace') && el && el !== el.ownerDocument.documentElement) {
+    e.preventDefault();
+    return editSel(x => { x.remove(); S.sel = null; return true; });
+  }
+  const arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+  if (arrows[k] && el && manipulatorsFor(el, S.info).includes('move')) {
+    e.preventDefault();
+    const s = e.altKey ? 0.1 : 1, [dx, dy] = arrows[k];
+    return editSel(x => setAttrs(x, manipulators.move.drag(x, { free: true }, 'body', { x: dx * s, y: dy * s }, { x: 0, y: 0 })));
+  }
+});
+
+// ---------- toolbar & panels wiring ----------
+document.querySelectorAll('#tools button').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
+$('#undo').onclick = () => history(S.undo, S.redo);
+$('#redo').onclick = () => history(S.redo, S.undo);
+$('#grid-toggle').onclick = () => { S.grid = !S.grid; drawOverlay(); };
+$('#add-layer').onclick = () => {
+  const name = prompt('Layer name', 'New layer');
+  if (!name) return;
+  edit(S.mapPath, doc => {
+    const lay = doc.createElement('layer');
+    const id = uniqueId(doc, 'layer');
+    setAttrs(lay, { id, name });
+    doc.documentElement.appendChild(lay);
+    S.activeLayer = id;
+    return lay;
+  });
+};
+const bgEdit = attrs => edit(S.mapPath, doc => {
+  const base = baseOf(doc);
+  let bg = base.getElementsByTagName('background')[0];
+  if (!bg) { bg = doc.createElement('background'); base.insertBefore(bg, base.firstElementChild); }
+  setAttrs(bg, attrs);
+});
+$('#bg-color').onchange = e => bgEdit({ color: e.target.value });
+$('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
+
+// import
+const drop = $('#drop');
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  $('#files').files = e.dataTransfer.files;
+  status(`${e.dataTransfer.files.length} file(s) ready; choose the kind and press Import.`);
+});
+$('#imp-go').onclick = async () => {
+  const files = [...$('#files').files];
+  if (!files.length) return status('Choose or drop image files first.', true);
+  const kind = $('#imp-kind').value;
+  let cls = $('#imp-class').value;
+  S.busy = true;
+  try {
+    for (const [i, f] of files.entries()) {
+      const q = new URLSearchParams({ kind, filename: f.name, seamless: $('#imp-seamless').value, desc: $('#imp-desc').value });
+      if (kind === 'sprite' && cls) q.set('class', cls);
+      else if ($('#imp-id').value) q.set('id', files.length > 1 && kind !== 'sprite' ? `${$('#imp-id').value}_${i + 1}` : $('#imp-id').value);
+      const r = await api(`/api/asset?${q}`, { method: 'POST', body: f });
+      if (!r.ok) { status(r.body?.error || 'import failed', true); break; }
+      if (kind === 'sprite' && !cls) cls = r.body.id;  // further files become variants of the new class
+      status(`Imported ${f.name} as ${r.body.id}`);
+    }
+  } finally { S.busy = false; }
+  $('#files').value = '';
+  poll();
+};
+
+// ---------- start ----------
+(async () => {
+  setTool('select');
+  applyView();
+  await poll();
+  if (!S.info) await refresh();
+  fitView();
+  setInterval(poll, 500);
+})();

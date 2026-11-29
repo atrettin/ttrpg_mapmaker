@@ -1,0 +1,30 @@
+<map version="1" name="Cinema" width="32" height="18" ppc="100">
+  <include src="library.xml"/>
+  <base>
+    <background color="#1b1b1b"/>
+    <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="Main screening hall."/>
+    <room id="lobby" floor="tiles" wall="brick" points="21,5 31,5 31,13 21,13" desc="Lobby with ticket counter."/>
+    <door id="hall-door" kind="door" from="21,8" to="21,10"/>
+    <door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance."/>
+  </base>
+  <layer id="decor" name="Decor">
+    <area material="rug" points="24,8 28,8 28,12 24,12"/>
+    <line material="curtain" points="5,2.8 17,2.8" flip="true" desc="Curtain in front of the screen, front faces the audience."/>
+  </layer>
+  <layer id="furniture" name="Furniture">
+    <obj id="screen" class="screen" x="11" y="2" rot="0"/>
+    <obj class="chair" x="6.5" y="6.5" rot="180"/>
+    <obj class="chair" x="7.5" y="6.5" rot="180"/>
+    <obj class="chair" x="8.5" y="6.5" rot="180"/>
+    <obj class="chair" x="9.5" y="6.5" rot="180"/>
+    <obj class="chair" x="12.5" y="6.5" rot="180"/>
+    <obj class="chair" x="13.5" y="6.5" rot="180" desc="The cursed seat; whoever sits here sees the ghost film."/>
+    <obj class="chair" x="14.5" y="6.5" rot="180"/>
+    <obj class="chair" x="15.5" y="6.5" rot="180"/>
+    <obj class="lamp" x="22.5" y="5.8"/>
+    <obj class="lamp" x="30.2" y="12.2"/>
+  </layer>
+  <layer id="gm" name="GM notes" gm="true">
+    <label x="26" y="12" text="Lobby" size="0.6"/>
+  </layer>
+</map>

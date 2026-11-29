@@ -1,0 +1,238 @@
+"""Map model -> SVG (used by the GUI and, rasterised, for PNG export). One renderer for everything."""
+from __future__ import annotations
+
+import base64
+import math
+import zlib
+from functools import lru_cache
+from html import escape
+from pathlib import Path
+
+from PIL import Image
+
+from .model import Area, Label, Line, Map, Obj
+
+EPS = 1e-6
+DOOR_THICKNESS = 0.2
+
+
+@lru_cache(maxsize=512)
+def image_size(path: Path, mtime: float) -> tuple[int, int]:
+    with Image.open(path) as im:
+        return im.size
+
+
+def _size(path: Path):
+    return image_size(path, path.stat().st_mtime)
+
+
+def tile_length(mat) -> float:
+    """Length of one 1D tile along the line, in cells."""
+    if mat.size:
+        return mat.size
+    w, h = _size(mat.src)
+    return mat.thickness * w / h
+
+
+def signed_area(pts) -> float:
+    """Shoelace in screen coords (y down): positive = clockwise on screen."""
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1])) / 2
+
+
+def _cut(p, q, doors):
+    """Split edge p->q by the door intervals lying on it. Returns [(t0, t1)] parts and edge length."""
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    length = math.hypot(dx, dy)
+    if length < EPS:
+        return [], 0.0
+    ux, uy = dx / length, dy / length
+    cuts = []
+    for d in doors:
+        ta = (d.a[0] - p[0]) * ux + (d.a[1] - p[1]) * uy
+        tb = (d.b[0] - p[0]) * ux + (d.b[1] - p[1]) * uy
+        da = abs((d.a[0] - p[0]) * uy - (d.a[1] - p[1]) * ux)
+        db = abs((d.b[0] - p[0]) * uy - (d.b[1] - p[1]) * ux)
+        lo, hi = sorted((ta, tb))
+        if da < 1e-3 and db < 1e-3 and hi > EPS and lo < length - EPS:
+            cuts.append((max(lo, 0.0), min(hi, length)))
+    parts, t = [], 0.0
+    for lo, hi in sorted(cuts):
+        if lo > t + EPS:
+            parts.append((t, lo))
+        t = max(t, hi)
+    if t < length - EPS:
+        parts.append((t, length))
+    return parts, length
+
+
+def wall_segments(m: Map):
+    """Yield (room, start, end, ext_start, ext_end, flipped) for every wall piece after door cuts.
+
+    flipped=False means the image's top edge (its front) faces left of travel; walls are oriented so the
+    front faces into the room (or out of it with room flip=true).
+    """
+    for room in m.rooms:
+        pts = room.points
+        if len(pts) < 3:
+            continue
+        flipped = (signed_area(pts) > 0) != room.flip
+        for p, q in zip(pts, pts[1:] + pts[:1]):
+            parts, length = _cut(p, q, m.doors)
+            for t0, t1 in parts:
+                a = (p[0] + (q[0] - p[0]) * t0 / length, p[1] + (q[1] - p[1]) * t0 / length)
+                b = (p[0] + (q[0] - p[0]) * t1 / length, p[1] + (q[1] - p[1]) * t1 / length)
+                # extend only at real corners (not at door cuts) so corners close up
+                yield room, a, b, t0 < EPS, t1 > length - EPS, flipped
+
+
+def _f(v: float) -> str:
+    return f"{v:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def _pts(pts) -> str:
+    return " ".join(f"{_f(x)},{_f(y)}" for x, y in pts)
+
+
+def _strip(a, b, t, ext_a, ext_b, fill, idx_attr=""):
+    """A 1D-tiled rect from a to b with thickness t, pattern starting at a."""
+    length = math.hypot(b[0] - a[0], b[1] - a[1])
+    ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+    ea, eb = (t / 2 if ext_a else 0), (t / 2 if ext_b else 0)
+    return (f'<rect{idx_attr} x="{_f(-ea)}" y="{_f(-t / 2)}" width="{_f(length + ea + eb)}" height="{_f(t)}" '
+            f'fill="{fill}" transform="translate({_f(a[0])},{_f(a[1])}) rotate({_f(ang)})"/>')
+
+
+def variant_for(o: Obj, n: int) -> int:
+    if o.variant is not None:
+        return o.variant
+    return zlib.crc32(f"{o.cls}:{_f(o.x)}:{_f(o.y)}".encode()) % n if n else 0
+
+
+def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
+    """href(path) -> URL used in <image>. editor=True adds data-idx hooks and shows invisible things."""
+    out = []
+    w, h = m.width, m.height
+    out.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_f(w)} {_f(h)}" '
+               f'width="{int(w * m.ppc)}" height="{int(h * m.ppc)}">')
+    out.append("<defs>")
+    for mat in m.materials.values():
+        if not mat.src:
+            continue
+        url = escape(href(mat.src))
+        pid = escape(f"m-{mat.id}")
+        iw, ih = _size(mat.src)
+        if mat.tile == "2d":
+            s = mat.size or 1.0
+            th = s * ih / iw
+            out.append(f'<pattern id="{pid}" patternUnits="userSpaceOnUse" width="{_f(s)}" height="{_f(th)}">'
+                       f'<image href="{url}" width="{_f(s)}" height="{_f(th)}" preserveAspectRatio="none"/></pattern>')
+        else:
+            tl, t = tile_length(mat), mat.thickness
+            img = f'<image href="{url}" width="{_f(tl)}" height="{_f(t)}" preserveAspectRatio="none"'
+            out.append(f'<pattern id="{pid}" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
+                       f'width="{_f(tl)}" height="{_f(t)}">{img}/></pattern>')
+            out.append(f'<pattern id="{pid}-f" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
+                       f'width="{_f(tl)}" height="{_f(t)}">{img} transform="translate(0,{_f(t)}) scale(1,-1)"/>'
+                       f'</pattern>')
+    out.append("</defs>")
+
+    def fill(mid, flipped=False):
+        mat = m.materials.get(mid) if mid else None
+        if not mat or not mat.src:
+            return None
+        return escape(f"url(#m-{mid}{'-f' if flipped else ''})")
+
+    di = (lambda i: f' data-idx="{i}"') if editor else (lambda i: "")
+
+    # background
+    out.append(f'<rect width="{_f(w)}" height="{_f(h)}" fill="{escape(m.background_color)}"/>')
+    if fill(m.background_material):
+        out.append(f'<rect width="{_f(w)}" height="{_f(h)}" fill="{fill(m.background_material)}"/>')
+
+    # floors, then walls on top, then doors
+    for r in m.rooms:
+        if len(r.points) >= 3:
+            out.append(f'<polygon{di(r.idx)} points="{_pts(r.points)}" fill="{fill(r.floor) or "#c8c2b4"}"/>')
+    for r, a, b, ea, eb, flipped in wall_segments(m):
+        mat = m.materials.get(r.wall) if r.wall else None
+        if mat and mat.src:
+            out.append(_strip(a, b, mat.thickness, ea, eb, fill(r.wall, flipped), di(r.idx)))
+        elif r.wall is None:
+            out.append(f'<line{di(r.idx)} x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" '
+                       f'stroke="#222" stroke-width="0.15" stroke-linecap="square"/>')
+    for d in m.doors:
+        if d.kind == "door":
+            out.append(_strip(d.a, d.b, DOOR_THICKNESS, False, False, "#8b5a2b", di(d.idx)).replace(
+                "/>", ' stroke="#3b2410" stroke-width="0.03"/>'))
+        elif editor:
+            out.append(f'<line{di(d.idx)} x1="{_f(d.a[0])}" y1="{_f(d.a[1])}" x2="{_f(d.b[0])}" y2="{_f(d.b[1])}" '
+                       f'stroke="#4af" stroke-width="0.12" stroke-dasharray="0.15 0.1" opacity="0.8"/>')
+
+    # object layers in document order
+    for lay in m.layers:
+        if not lay.visible:
+            continue
+        out.append(f'<g data-layer="{escape(lay.id)}">' if editor else "<g>")
+        for it in lay.items:
+            if isinstance(it, Area):
+                f = fill(it.material)
+                if f and len(it.points) >= 3:
+                    out.append(f'<polygon{di(it.idx)} points="{_pts(it.points)}" fill="{f}"/>')
+            elif isinstance(it, Line):
+                mat = m.materials.get(it.material)
+                if mat and mat.src:
+                    n = len(it.points) - 1
+                    for i, (a, b) in enumerate(zip(it.points, it.points[1:])):
+                        out.append(_strip(a, b, mat.thickness, i > 0, i < n - 1, fill(it.material, it.flip),
+                                          di(it.idx)))
+            elif isinstance(it, Obj):
+                out.append(_obj(m, it, href, di))
+            elif isinstance(it, Label):
+                out.append(f'<text{di(it.idx)} x="{_f(it.x)}" y="{_f(it.y)}" font-size="{_f(it.size)}" '
+                           f'text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" '
+                           f'fill="#fff" stroke="#000" stroke-width="{_f(it.size / 12)}" paint-order="stroke">'
+                           f'{escape(it.text)}</text>')
+        out.append("</g>")
+
+    if grid:
+        out.append(grid_svg(w, h))
+    out.append("</svg>")
+    return "\n".join(out)
+
+
+def _obj(m: Map, o: Obj, href, di) -> str:
+    k = m.classes.get(o.cls)
+    tf = (f'translate({_f(o.x)},{_f(o.y)}) rotate({_f(o.rot)}) '
+          f'scale({_f(-o.scale if o.flip else o.scale)},{_f(o.scale)})')
+    body = []
+    if k:
+        for s in k.sprites:
+            if s.variants:
+                src = s.variants[variant_for(o, len(s.variants)) % len(s.variants)]
+                body.append(f'<image href="{escape(href(src))}" x="{_f(s.x)}" y="{_f(s.y)}" width="{_f(s.w)}" '
+                            f'height="{_f(s.h)}" preserveAspectRatio="none"/>')
+    if not body:  # unknown class or no sprite: a visible placeholder
+        body.append('<rect x="-0.5" y="-0.5" width="1" height="1" fill="#f0f" fill-opacity="0.4" '
+                    'stroke="#f0f" stroke-width="0.05"/>')
+    return f'<g{di(o.idx)} transform="{tf}">{"".join(body)}</g>'
+
+
+def grid_svg(w, h) -> str:
+    lines = [f'<line x1="{x}" y1="0" x2="{x}" y2="{_f(h)}"/>' for x in range(int(w) + 1)]
+    lines += [f'<line x1="0" y1="{y}" x2="{_f(w)}" y2="{y}"/>' for y in range(int(h) + 1)]
+    return f'<g stroke="#000" stroke-opacity="0.35" stroke-width="0.02">{"".join(lines)}</g>'
+
+
+MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+        ".gif": "image/gif", ".svg": "image/svg+xml"}
+
+
+def data_uri(path: Path) -> str:
+    return f"data:{MIME.get(path.suffix.lower(), 'image/png')};base64,{base64.b64encode(path.read_bytes()).decode()}"
+
+
+def render_png(m: Map, grid: bool = False) -> bytes:
+    import resvg_py
+    cache = {}
+    href = lambda p: cache.setdefault(p, data_uri(p))
+    return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid)))

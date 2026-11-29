@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map Maker</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header id="toolbar">
+  <strong id="title">Map Maker</strong>
+  <div class="group" id="tools">
+    <button data-tool="select" title="Select / move (V)">Select</button>
+    <button data-tool="room" title="Room: click vertices or drag a rectangle (W)">Room</button>
+    <button data-tool="door" title="Door: click a wall (D)">Door</button>
+    <button data-tool="area" title="Area: 2D-tiled polygon in the active layer (A)">Area</button>
+    <button data-tool="line" title="Line: 1D-tiled polyline in the active layer (L)">Line</button>
+    <button data-tool="stamp" title="Stamp instances of the chosen class (S)">Stamp</button>
+  </div>
+  <label id="door-kind-wrap">door kind
+    <select id="door-kind"><option>door</option><option>opening</option></select>
+  </label>
+  <div class="group">
+    <button id="undo" title="Undo (Cmd/Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Shift+Cmd/Ctrl+Z)">Redo</button>
+    <button id="grid-toggle" title="Grid (G)">Grid</button>
+  </div>
+  <div class="group">
+    <a class="button" href="/api/export.png" download>PNG</a>
+    <a class="button" href="/api/export.dd2vtt" download>dd2vtt</a>
+  </div>
+</header>
+
+<aside id="left">
+  <section>
+    <h2>Layers <button id="add-layer" title="New layer">+</button></h2>
+    <ul id="layers"></ul>
+  </section>
+  <section>
+    <h2>Background</h2>
+    <div class="row">
+      <input type="color" id="bg-color" title="Background colour">
+      <select id="bg-material"><option value="">no texture</option></select>
+    </div>
+  </section>
+  <section>
+    <h2>Materials</h2>
+    <p class="hint">Floor <b id="cur-floor">–</b>, wall <b id="cur-wall">–</b>. These apply to new rooms and to the selected room.</p>
+    <ul id="materials" class="assets"></ul>
+  </section>
+  <section>
+    <h2>Classes</h2>
+    <ul id="classes" class="assets"></ul>
+  </section>
+  <section id="import">
+    <h2>Import images</h2>
+    <div id="drop">Drop images here or <input type="file" id="files" accept="image/*" multiple></div>
+    <div class="row">
+      <select id="imp-kind">
+        <option value="sprite">sprite → class</option>
+        <option value="floor">floor (2D)</option>
+        <option value="wall">wall (1D)</option>
+        <option value="line">line (1D)</option>
+      </select>
+      <select id="imp-seamless"><option value="">as is</option><option value="1d">seamless 1D</option><option value="2d">seamless 2D</option></select>
+    </div>
+    <input id="imp-id" placeholder="id (default: file name)">
+    <input id="imp-desc" placeholder="description (what it is, which way is front)">
+    <select id="imp-class"><option value="">new class</option></select>
+    <button id="imp-go">Import</button>
+  </section>
+</aside>
+
+<main id="viewport">
+  <div id="world">
+    <div id="map"></div>
+    <svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+</main>
+
+<aside id="right">
+  <section>
+    <h2>Inspector</h2>
+    <div id="inspector"><p class="hint">Nothing selected.</p></div>
+  </section>
+  <section>
+    <h2>Check</h2>
+    <ul id="messages"></ul>
+  </section>
+</aside>
+
+<footer id="status">Loading…</footer>
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>

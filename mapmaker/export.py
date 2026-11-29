@@ -1,0 +1,65 @@
+"""Universal VTT (.dd2vtt) export: image + walls + doors + lights, all in grid units."""
+from __future__ import annotations
+
+import base64
+import json
+import math
+
+from .model import Map, Obj
+from .render import render_png, wall_segments
+
+xy = lambda p: {"x": round(p[0], 4), "y": round(p[1], 4)}
+
+
+def _obj_outline(m: Map, o: Obj):
+    """Rotated bounding rect of the object's first sprite, as a closed polyline in map coords."""
+    k = m.classes.get(o.cls)
+    if not k or not k.sprites:
+        return None
+    s = k.sprites[0]
+    c, sn = math.cos(math.radians(o.rot)), math.sin(math.radians(o.rot))
+    fx = -1 if o.flip else 1
+    pts = []
+    for x, y in ((s.x, s.y), (s.x + s.w, s.y), (s.x + s.w, s.y + s.h), (s.x, s.y + s.h)):
+        x, y = x * o.scale * fx, y * o.scale
+        pts.append((o.x + x * c - y * sn, o.y + x * sn + y * c))
+    return pts + pts[:1]
+
+
+def to_dd2vtt(m: Map) -> dict:
+    walls = [[xy(a), xy(b)] for _, a, b, *_ in wall_segments(m)]
+    portals = []
+    for d in m.doors:
+        if d.kind != "door":
+            continue
+        mid = ((d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2)
+        portals.append({"position": xy(mid), "bounds": [xy(d.a), xy(d.b)],
+                        "rotation": math.atan2(d.b[1] - d.a[1], d.b[0] - d.a[0]),
+                        "closed": True, "freestanding": False})
+    obj_los, lights = [], []
+    for lay in m.layers:
+        for it in lay.items:
+            if not isinstance(it, Obj) or it.cls not in m.classes:
+                continue
+            k = m.classes[it.cls]
+            if k.blocks_sight and (outline := _obj_outline(m, it)):
+                obj_los.append([xy(p) for p in outline])
+            if k.light:
+                radius, color = k.light
+                lights.append({"position": xy((it.x, it.y)), "range": radius, "intensity": 1,
+                               "color": "ff" + color.lstrip("#").lower(), "shadows": True})
+    return {
+        "format": 0.3,
+        "resolution": {"map_origin": {"x": 0, "y": 0}, "map_size": {"x": m.width, "y": m.height},
+                       "pixels_per_grid": m.ppc},
+        "line_of_sight": walls,
+        "objects_line_of_sight": obj_los,
+        "portals": portals,
+        "environment": {"baked_lighting": False, "ambient_light": "ffffffff"},
+        "lights": lights,
+        "image": base64.b64encode(render_png(m)).decode(),
+    }
+
+
+def export_dd2vtt(m: Map) -> str:
+    return json.dumps(to_dd2vtt(m))
