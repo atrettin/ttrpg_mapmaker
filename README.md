@@ -41,7 +41,7 @@ The `mapmaker` command must be on the agent's PATH (activate the venv, or `pipx 
   edit never overwrites an agent's change; the GUI then reloads and replays its edit.
 - `mapmaker/web/` is the plain-JS GUI; `manipulators.js` implements the editing handles that classes declare.
 
-Design decisions and the roadmap are in [docs/PLAN.md](docs/PLAN.md).
+Design decisions are in [docs/PLAN.md](docs/PLAN.md); what is done and what is deferred is in [docs/STATUS.md](docs/STATUS.md).
 
 ## Test
 ```sh

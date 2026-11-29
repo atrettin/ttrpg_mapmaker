@@ -1,0 +1,57 @@
+# Development status
+
+What works, what was deliberately left out, and known shortcuts. Design and reasoning live in
+[PLAN.md](PLAN.md).
+
+**Keep this file current:** when you implement a deferred item, move it to "Done" in the same
+commit as the feature. When you defer something new, or take a shortcut, add it here.
+
+## Done
+- **MVP** (559352a): XML model + `check`, SVG/PNG render, `.dd2vtt` export (Roll20 import tested), `asset add`
+  with seamless 1D/2D, `serve` GUI with live reload, stale-write protection (409 + replay), undo/redo,
+  sprite variants, agent skill.
+- Lockable base layer: `<base locked="true">` (1a74310).
+- Gentler mouse-wheel zoom, zoom slider, click the zoom % to fit the view (58b82a8).
+
+## Deferred
+Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
+with "not supported yet", so turning them on later doesn't change existing files.
+
+### Schema and model
+- **Room merging** (*reserved*: `merge="<group>"` on `<room>`): walls only on the union outline of a group.
+  Needs polygon booleans.
+- **Room holes / pillars.**
+- **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
+  `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
+- **Curves** (caves). Free (Alt) vertices cover this for now.
+- **Hex grid.**
+- **Multi-level linking**: stairs between maps (each floor is already its own map file).
+
+### Rendering and export
+- **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
+  everything.
+- **Window portals** in `.dd2vtt`.
+- **Terrain blending**: soft edges between floor materials.
+- **Render effects**: shadows, ambient occlusion.
+- **PDF print.**
+
+### GUI
+- **Class editor**: draw composite classes on the canvas in local space (needs composite classes first).
+- **Door flip / door-swing manipulator.**
+- **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.
+- **Multi-select, copy/paste.**
+- **Native window shell** (it's a browser tab for now).
+
+### Tooling
+- **Diffusion `generate`**: agents use their own image tools plus `mapmaker asset add`; a command-hook design is
+  the likely fit.
+- **Global asset library** shared across projects.
+- **MCP wrapper** around the CLI.
+
+## Known shortcuts
+Simplifications that work for now; revisit if they cause trouble.
+- Walls are one rotated rect per segment, extended by thickness/2 at both ends. Corners and shared walls overlap
+  instead of being mitred or merged ([render.py](../mapmaker/render.py)).
+- The server uses one global lock; fine for a single local user ([server.py](../mapmaker/server.py)).
+- Wheel zoom caps each event's delta, because a macOS pinch and Ctrl+wheel are the same event. A very fast pinch is
+  capped a little too ([app.js](../mapmaker/web/app.js)).
