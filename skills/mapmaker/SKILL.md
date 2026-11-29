@@ -45,7 +45,7 @@ project/
   </base>
   <layer id="furniture" name="Furniture" visible="true" locked="false">   <!-- drawn in document order -->
     <obj class="chair" x="6.5" y="6.5" rot="180"/>
-    <area material="rug" points="24,8 28,8 28,12 24,12"/>          <!-- 2D-tiled polygon, no walls -->
+    <area material="rug" points="24,8 28,8 28,12 24,12" surface="tassel" edges="1,3"/>  <!-- 2D-tiled polygon; optional edge strip -->
     <line material="curtain" points="5,2.8 17,2.8" flip="true"/>   <!-- 1D-tiled polyline -->
     <label x="26" y="12" text="Lobby" size="0.6"/>
   </layer>
@@ -55,7 +55,8 @@ project/
 Library definitions:
 ```xml
 <material id="carpet" src="assets/carpet.png" tile="2d" size="2" desc="..."/>      <!-- size: cells per tile -->
-<material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" desc="..."/>  <!-- 1d: walls and lines -->
+<material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" surface="plaster" desc="..."/>  <!-- 1d: walls, lines, surfaces -->
+<material id="plaster" src="assets/plaster.png" tile="1d" thickness="0.05" desc="..."/>
 <class id="chair" blocks_movement="true" blocks_sight="false" desc="What it is; which way its front faces at rot=0.">
   <sprite w="1" h="1">                                <!-- size in cells; centred on the anchor unless x/y given -->
     <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->
@@ -69,7 +70,15 @@ Library definitions:
 ### Rules worth knowing
 - **Rooms**: each `<room>` polygon gets a floor fill and walls along all of its edges. Walls automatically face
   *into* the room (the top edge of a 1D image is its "front"); `flip="true"` on a room makes them face out. Overlapping
-  rooms are **not** merged: draw an L-shape as one polygon. Two rooms sharing an edge both draw that wall; that's fine.
+  rooms are **not** merged: draw an L-shape as one polygon. Two rooms sharing an edge both draw that wall, and each
+  gets its own surface on its side.
+- **Wall = core + surface.** The wall material is the body (e.g. bare brick, centred on the edge). Its `surface`
+  attribute names a thin 1d material (plaster, wood panelling) drawn over the core's room-facing side. Corners are
+  mitred. A room can override it: `surface="wood"`, or `surface=""` for bare walls.
+- **`edges`** (on `<room>` and `<area>`) limits the surface to some edges: edge *i* runs from point *i* to point *i+1*
+  (the last one back to point 0), e.g. `edges="0,2"`. Missing = all edges, `edges=""` = none. A wall's core is always on every edge.
+- **Area surfaces** sit just outside the polygon, e.g. a rug's fringe: `surface="tassel" edges="1,3"`.
+  For every surface, the top edge of its image faces into the polygon.
 - **Doors** must lie exactly on a room edge. They cut that wall (in every room that has the edge). `opening` = gap only.
 - **Lines**: the front of the 1D image faces the left of the direction of travel (first point → last). `flip="true"`
   turns it to the other side. Example: a line drawn left-to-right faces up; add flip to face down.

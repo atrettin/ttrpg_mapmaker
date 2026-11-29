@@ -348,6 +348,11 @@ function renderPanels() {
       if (S.wallMat === id) li.classList.add('active');
       b('Wall', 'Use as wall for new rooms and the selected room', () => pickMaterial('wall', id));
       b('Line', 'Draw a line with this material', () => { S.lineMat = id; setTool('line'); });
+      b('Surface', 'Use as surface of the selected room (inner wall face) or area (edge strip)', () => {
+        const el = S.sel && elAt(S.sel.idx);
+        if (['room', 'area'].includes(el?.tagName)) editSel(e => setAttrs(e, { surface: id }));
+        else status('Select a room or area first.', true);
+      });
     }
     mats.appendChild(li);
   }
@@ -401,7 +406,11 @@ function field(parent, label, value, onChange, multiline = false) {
   input.onchange = () => onChange(input.value);
   l.appendChild(input);
   parent.appendChild(l);
+  return l;
 }
+
+// attributes where an empty value means "none", unlike a missing one (default surface / all edges)
+const EMPTY_MEANS_NONE = { surface: 'use default', edges: 'all edges' };
 
 function renderInspector() {
   const box = $('#inspector');
@@ -414,6 +423,14 @@ function renderInspector() {
   box.appendChild(h);
   const loc = locator(el);
   for (const a of el.getAttributeNames()) {
+    if (a in EMPTY_MEANS_NONE) {
+      const l = field(box, `${a} (empty = none)`, el.getAttribute(a), v => editEl(S.mapPath, loc, e => e.setAttribute(a, v)));
+      const x = button(l.firstChild, `× ${EMPTY_MEANS_NONE[a]}`, ev => {
+        ev.preventDefault(); editEl(S.mapPath, loc, e => setAttrs(e, { [a]: null }));
+      });
+      x.className = 'inline'; x.title = `Remove ${a}`;
+      continue;
+    }
     field(box, a, el.getAttribute(a), v => editEl(S.mapPath, loc, e => setAttrs(e, { [a]: v })), a === 'desc');
   }
   if (!el.hasAttribute('desc')) field(box, 'desc (optional)', '', v => editEl(S.mapPath, loc, e => setAttrs(e, { desc: v })), true);

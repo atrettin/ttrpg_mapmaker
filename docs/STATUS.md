@@ -14,6 +14,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - Gentler mouse-wheel zoom, zoom slider, click the zoom % to fit the view (58b82a8).
 - Class inspector: click a class to see and edit its variants (add, remove, reorder), size, flags, id and
   desc, or delete it. Instances get a variant picker.
+- Walls as core + surface: mitred corners, each room's own face on shared walls, `surface`/`edges` per room, edge
+  surfaces on `<area>` (rug fringe), mitred `<line>` joints, Surface button in the Materials panel.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -41,6 +43,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Class editor for composite classes**: draw them on the canvas in local space (needs composite classes first).
 - **Light and prop editing** in the class inspector (shown read-only; edit them in the XML).
 - **Door flip / door-swing manipulator.**
+- **Edge picking**: click an edge of a room or area to toggle its surface (`edges` is a text field for now).
 - **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.
 - **Multi-select, copy/paste.**
 - **Native window shell** (it's a browser tab for now).
@@ -53,8 +56,10 @@ with "not supported yet", so turning them on later doesn't change existing files
 
 ## Known shortcuts
 Simplifications that work for now; revisit if they cause trouble.
-- Walls are one rotated rect per segment, extended by thickness/2 at both ends. Corners and shared walls overlap
-  instead of being mitred or merged ([render.py](../mapmaker/render.py)).
+- Mitres are clipped at 4× the offset, so very sharp corners look cut off ([render.py](../mapmaker/render.py)).
+- A shared wall's core is drawn once per room (invisible, but the dd2vtt export also lists it twice).
+- A T-junction (a room corner touching another room's wall) isn't joined: the corner's mitre just sits on top of the
+  other wall's core, which looks right as long as both walls have the same thickness.
 - The server uses one global lock; fine for a single local user ([server.py](../mapmaker/server.py)).
 - Wheel zoom caps each event's delta, because a macOS pinch and Ctrl+wheel are the same event. A very fast pinch is
   capped a little too ([app.js](../mapmaker/web/app.js)).

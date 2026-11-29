@@ -33,7 +33,7 @@ Dependencies: `Pillow`, `resvg-py`. Everything else uses the stdlib (`http.serve
 <map name="Cinema" width="40" height="30" ppc="100">   <!-- grid cells; ppc = pixels per cell for export -->
   <materials>
     <material id="carpet" src="assets/carpet.png" tile="2d" size="2"/>      <!-- one tile spans 2 cells -->
-    <material id="brick"  src="assets/brick.png"  tile="1d" thickness="0.3"/>
+    <material id="brick"  src="assets/brick.png"  tile="1d" thickness="0.3" surface="plaster"/>  <!-- core + default surface -->
     <material id="curtain" src="assets/curtain.png" tile="1d" thickness="0.2"/>
   </materials>
   <classes>
@@ -65,7 +65,8 @@ Dependencies: `Pillow`, `resvg-py`. Everything else uses the stdlib (`http.serve
 - Coordinates are in grid cells and may be fractional. Layers render in document order.
 - Missing `variant`: pick one deterministically from a hash of (class, x, y), so renders are stable and need no randomness in the file.
 - **1D orientation**: by convention the top edge of a 1D image is its "front"/"inside". For `<line>`, the front faces the left of the direction of travel (from the first point to the last), and `flip="true"` turns it to the other side. For walls, the renderer computes the polygon winding and orients every segment so the front faces into the room, whatever order the points were drawn in. `flip="true"` on a `<room>` makes its walls face outward instead. Doors have no flip in the MVP; it comes back with a door-swing manipulator. In the GUI this is one "Flip side" toggle in the inspector, plus the F key.
-- The renderer derives walls from room edges minus `door` intervals. Each segment is a rotated rect with a pattern fill, extended by thickness/2 at both ends to cover corners. `# ponytail: overlapping rects at corners/shared walls; proper mitre/merge if it looks bad.`
+- The renderer derives walls from room edges minus `door` intervals. One band engine draws every 1D strip: an edge (or polyline segment) becomes a quad in its local frame with mitred ends at corners and square ends at door cuts and line ends.
+- **Wall = core + surface.** The wall material is the core, centred on the edge. A thin surface material (default: the wall material's `surface=`, override on the room, `""` = none) lies over the core's room-facing side. All cores are drawn before all surfaces, so corners and shared walls show each room's own face. `edges="0,2"` limits the surface to some edges (edge i: point i → i+1). The same engine draws `<area surface="tassel" edges="1,3">` just outside an area's edges (rug fringe). The top edge of a surface image always faces into the polygon.
 
 ## Robustness essentials (found in review, cheap, in the MVP)
 - **Format version:** `<map version="1">`. `check` refuses versions it doesn't know, and future migrations are keyed on it.

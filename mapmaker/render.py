@@ -10,10 +10,11 @@ from pathlib import Path
 
 from PIL import Image
 
-from .model import Area, Label, Line, Map, Obj
+from .model import Area, Label, Line, Map, Obj, room_surface
 
 EPS = 1e-6
 DOOR_THICKNESS = 0.2
+MITRE_LIMIT = 4.0  # shortcut: very sharp corners get their mitre clipped
 
 
 @lru_cache(maxsize=512)
@@ -65,8 +66,33 @@ def _cut(p, q, doors):
     return parts, length
 
 
+def mitres(pts, closed):
+    """Per vertex (k_in, k_out): in an edge's local frame (x along it, y to the right of travel), the mitred end of
+    a band at offset y lies at x = k*y from the vertex. k_in is for the edge ending there, k_out for the one starting
+    there. Open ends get 0 (a square end)."""
+    n = len(pts)
+    us = []
+    for p, q in zip(pts, pts[1:] + pts[:1] if closed else pts[1:]):
+        length = math.hypot(q[0] - p[0], q[1] - p[1])
+        us.append(((q[0] - p[0]) / length, (q[1] - p[1]) / length) if length > EPS else (1.0, 0.0))
+    clamp = lambda k: max(-MITRE_LIMIT, min(MITRE_LIMIT, k))
+    out = []
+    for i in range(n):
+        if not closed and i in (0, n - 1):
+            out.append((0.0, 0.0))
+            continue
+        u0, u1 = us[i - 1], us[i % len(us)]
+        n0, n1 = (-u0[1], u0[0]), (-u1[1], u1[0])
+        den = max(1 + n0[0] * n1[0] + n0[1] * n1[1], 1e-9)
+        mx, my = (n0[0] + n1[0]) / den, (n0[1] + n1[1]) / den
+        out.append((clamp(mx * u0[0] + my * u0[1]), clamp(mx * u1[0] + my * u1[1])))
+    return out
+
+
 def wall_segments(m: Map):
-    """Yield (room, start, end, ext_start, ext_end, flipped) for every wall piece after door cuts.
+    """Yield (room, start, end, at_start_vertex, at_end_vertex, flipped, edge, k_start, k_end) for every wall piece
+    after door cuts. Edge i runs from point i to point i+1; k_start/k_end are the mitre factors (see `mitres`), only
+    meaningful at a real vertex (door cuts get square ends).
 
     flipped=False means the image's top edge (its front) faces left of travel; walls are oriented so the
     front faces into the room (or out of it with room flip=true).
@@ -76,13 +102,14 @@ def wall_segments(m: Map):
         if len(pts) < 3:
             continue
         flipped = (signed_area(pts) > 0) != room.flip
-        for p, q in zip(pts, pts[1:] + pts[:1]):
+        mit = mitres(pts, True)
+        for i, (p, q) in enumerate(zip(pts, pts[1:] + pts[:1])):
             parts, length = _cut(p, q, m.doors)
             for t0, t1 in parts:
                 a = (p[0] + (q[0] - p[0]) * t0 / length, p[1] + (q[1] - p[1]) * t0 / length)
                 b = (p[0] + (q[0] - p[0]) * t1 / length, p[1] + (q[1] - p[1]) * t1 / length)
-                # extend only at real corners (not at door cuts) so corners close up
-                yield room, a, b, t0 < EPS, t1 > length - EPS, flipped
+                yield (room, a, b, t0 < EPS, t1 > length - EPS, flipped, i,
+                       mit[i][1], mit[(i + 1) % len(pts)][0])
 
 
 def _f(v: float) -> str:
@@ -93,13 +120,41 @@ def _pts(pts) -> str:
     return " ".join(f"{_f(x)},{_f(y)}" for x, y in pts)
 
 
-def _strip(a, b, t, ext_a, ext_b, fill, idx_attr=""):
-    """A 1D-tiled rect from a to b with thickness t, pattern starting at a."""
+def _band(a, b, y0, y1, start, end, fill, idx_attr=""):
+    """A 1D-tiled quad along a->b covering local y in [y0, y1] (y = right of travel), pattern starting at a.
+
+    start/end are (x at y0, x at y1), relative to a and to b: (0, 0) is a square end, (k*y0, k*y1) a mitre.
+    The quad is drawn centred on its own y range, so a material's pattern (centred, height = thickness) fits it.
+    """
     length = math.hypot(b[0] - a[0], b[1] - a[1])
     ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
-    ea, eb = (t / 2 if ext_a else 0), (t / 2 if ext_b else 0)
-    return (f'<rect{idx_attr} x="{_f(-ea)}" y="{_f(-t / 2)}" width="{_f(length + ea + eb)}" height="{_f(t)}" '
-            f'fill="{fill}" transform="translate({_f(a[0])},{_f(a[1])}) rotate({_f(ang)})"/>')
+    c = (y0 + y1) / 2
+    pts = [(start[0], y0 - c), (length + end[0], y0 - c), (length + end[1], y1 - c), (start[1], y1 - c)]
+    return (f'<polygon{idx_attr} points="{_pts(pts)}" fill="{fill}" '
+            f'transform="translate({_f(a[0])},{_f(a[1])}) rotate({_f(ang)}) translate(0,{_f(c)})"/>')
+
+
+def _edge_surfaces(pts, edges, y0, y1, yref, fill, idx_attr, pieces=None):
+    """Surface strips along a closed polygon's edges (only those in `edges`, None = all), between local y0 and y1.
+
+    Where both neighbouring edges have the surface, the strips are mitred; next to an edge without it the strip ends
+    square, through the point where the line at y=yref meets that neighbour. `pieces` optionally maps each edge to
+    its (a, b, at_start_vertex, at_end_vertex) parts, e.g. after door cuts.
+    """
+    n = len(pts)
+    mit = mitres(pts, True)
+    has = lambda i: edges is None or i % n in edges
+    out = []
+    for i in range(n):
+        if not has(i):
+            continue
+        ka, kb = mit[i][1], mit[(i + 1) % n][0]
+        sa = (ka * y0, ka * y1) if has(i - 1) else (ka * yref, ka * yref)
+        sb = (kb * y0, kb * y1) if has(i + 1) else (kb * yref, kb * yref)
+        parts = pieces.get(i, []) if pieces is not None else [(pts[i], pts[(i + 1) % n], True, True)]
+        for a, b, va, vb in parts:
+            out.append(_band(a, b, y0, y1, sa if va else (0, 0), sb if vb else (0, 0), fill, idx_attr))
+    return out
 
 
 def variant_for(o: Obj, n: int) -> int:
@@ -153,16 +208,34 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
     for r in m.rooms:
         if len(r.points) >= 3:
             out.append(f'<polygon{di(r.idx)} points="{_pts(r.points)}" fill="{fill(r.floor) or "#c8c2b4"}"/>')
-    for r, a, b, ea, eb, flipped in wall_segments(m):
+    # all wall cores first, then all surfaces: a surface is never covered by another wall's core
+    segs = list(wall_segments(m))
+    for r, a, b, va, vb, flipped, _, ka, kb in segs:
         mat = m.materials.get(r.wall) if r.wall else None
         if mat and mat.src:
-            out.append(_strip(a, b, mat.thickness, ea, eb, fill(r.wall, flipped), di(r.idx)))
+            y0, y1 = -mat.thickness / 2, mat.thickness / 2
+            out.append(_band(a, b, y0, y1, (ka * y0, ka * y1) if va else (0, 0), (kb * y0, kb * y1) if vb else (0, 0),
+                             fill(r.wall, flipped), di(r.idx)))
         elif r.wall is None:
             out.append(f'<line{di(r.idx)} x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" '
                        f'stroke="#222" stroke-width="0.15" stroke-linecap="square"/>')
+    for r in m.rooms:
+        wall, sid = m.materials.get(r.wall) if r.wall else None, room_surface(m, r)
+        smat = m.materials.get(sid) if sid else None
+        if not (wall and wall.src and smat and smat.src):
+            continue
+        pieces = {}
+        for sr, a, b, va, vb, flipped, i, *_ in segs:
+            if sr is r:
+                pieces.setdefault(i, []).append((a, b, va, vb))
+        flipped = (signed_area(r.points) > 0) != r.flip
+        face = (1 if flipped else -1) * wall.thickness / 2  # the side the wall's front faces (local y)
+        back = face - (1 if flipped else -1) * smat.thickness  # the surface lies over the inner part of the core
+        out += _edge_surfaces(r.points, r.edges, back, face, face, fill(sid, flipped), di(r.idx), pieces)
     for d in m.doors:
         if d.kind == "door":
-            out.append(_strip(d.a, d.b, DOOR_THICKNESS, False, False, "#8b5a2b", di(d.idx)).replace(
+            t = DOOR_THICKNESS
+            out.append(_band(d.a, d.b, -t / 2, t / 2, (0, 0), (0, 0), "#8b5a2b", di(d.idx)).replace(
                 "/>", ' stroke="#3b2410" stroke-width="0.03"/>'))
         elif editor:
             out.append(f'<line{di(d.idx)} x1="{_f(d.a[0])}" y1="{_f(d.a[1])}" x2="{_f(d.b[0])}" y2="{_f(d.b[1])}" '
@@ -178,13 +251,20 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
                 f = fill(it.material)
                 if f and len(it.points) >= 3:
                     out.append(f'<polygon{di(it.idx)} points="{_pts(it.points)}" fill="{f}"/>')
+                    smat = m.materials.get(it.surface) if it.surface else None
+                    if smat and smat.src:  # just outside the polygon, the image's top edge facing in
+                        inward = 1 if signed_area(it.points) > 0 else -1
+                        out += _edge_surfaces(it.points, it.edges, -inward * smat.thickness, 0, 0,
+                                              fill(it.surface, inward > 0), di(it.idx))
             elif isinstance(it, Line):
                 mat = m.materials.get(it.material)
                 if mat and mat.src:
-                    n = len(it.points) - 1
+                    y0, y1 = -mat.thickness / 2, mat.thickness / 2
+                    mit = mitres(it.points, False)
                     for i, (a, b) in enumerate(zip(it.points, it.points[1:])):
-                        out.append(_strip(a, b, mat.thickness, i > 0, i < n - 1, fill(it.material, it.flip),
-                                          di(it.idx)))
+                        ka, kb = mit[i][1], mit[i + 1][0]
+                        out.append(_band(a, b, y0, y1, (ka * y0, ka * y1), (kb * y0, kb * y1),
+                                         fill(it.material, it.flip), di(it.idx)))
             elif isinstance(it, Obj):
                 out.append(_obj(m, it, href, di))
             elif isinstance(it, Label):

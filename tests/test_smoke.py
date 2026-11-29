@@ -8,7 +8,9 @@ from PIL import Image
 from mapmaker import assets
 from mapmaker.export import to_dd2vtt
 from mapmaker.model import canonical, load
-from mapmaker.render import render_png, wall_segments
+import re
+
+from mapmaker.render import mitres, render_png, render_svg, wall_segments
 
 EX = Path(__file__).parent.parent / "examples" / "cinema"
 
@@ -64,6 +66,57 @@ def test_door_cuts_both_rooms():
     m, _ = load(EX / "main.map.xml")
     on_x21 = [(a, b) for r, a, b, *_ in wall_segments(m) if a[0] == b[0] == 21]
     assert not any(min(a[1], b[1]) < 9 < max(a[1], b[1]) for a, b in on_x21)
+
+
+def test_mitres_meet_at_the_offset_corner():
+    # square, clockwise on screen; local y points right of travel, i.e. into the square
+    k = mitres([(0, 0), (4, 0), (4, 4), (0, 4)], closed=True)
+    k_end_edge0, k_start_edge1 = k[1]
+    assert k_end_edge0 == -1 and k_start_edge1 == 1
+    # at y=+0.15 (inside) edge 0 ends 0.15 early, edge 1 starts 0.15 late: both hit (3.85, 0.15)
+    assert mitres([(0, 0), (4, 0), (4, 4)], closed=False)[0] == (0.0, 0.0)  # open ends are square
+
+
+def svg(path):
+    m, r = load(path)
+    return render_svg(m, lambda p: p.name, editor=True), m, r
+
+
+def surfaces(text, mat, idx):
+    return re.findall(rf'<polygon data-idx="{idx}" [^>]*fill="url\(#m-{mat}(?:-f)?\)"', text)
+
+
+def test_wall_surface_default_override_and_edges(tmp_path):
+    mp = copy_example(tmp_path)
+    text, m, _ = svg(mp)
+    hall = m.rooms[0]
+    assert len(surfaces(text, "plaster", hall.idx)) == 5  # material default on all 4 edges; the door splits one
+    edit(mp, 'id="hall" ', 'id="hall" surface="" ')
+    text, m, r = svg(mp)
+    assert r.errors == [] and surfaces(text, "plaster", m.rooms[0].idx) == []
+    edit(mp, 'id="hall" surface="" ', 'id="hall" surface="curtain" edges="0 2" ')
+    text, m, r = svg(mp)
+    assert r.errors == [] and len(surfaces(text, "curtain", m.rooms[0].idx)) == 2
+    # surfaces come after all cores, so a neighbour's core never covers them
+    assert text.index('fill="url(#m-curtain') > text.rindex('fill="url(#m-brick')
+
+
+def test_area_edge_surface(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, '<area material="rug" points="24,8 28,8 28,12 24,12"', '<area material="rug" points="24,8 28,8 28,12 24,12" surface="curtain" edges="1,3"')
+    edit(mp, 'surface="tassel" edges="1,3"', '')  # in case the example already has tassels
+    text, m, r = svg(mp)
+    rug = m.layers[0].items[0]
+    assert r.errors == [] and len(surfaces(text, "curtain", rug.idx)) == 2
+
+
+def test_surface_errors(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, 'id="hall" ', 'id="hall" surface="carpet" edges="7" ')
+    edit(mp.parent / "library.xml", 'surface="plaster"', 'surface="nope"')
+    _, r = load(mp)
+    msg = "\n".join(r.errors)
+    assert "needs a 1d material" in msg and "'edges'" in msg and "surface 'nope'" in msg
 
 
 def test_render_png_size():

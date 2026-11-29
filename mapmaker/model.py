@@ -87,6 +87,7 @@ class Material:
     thickness: float
     desc: str
     file: Path
+    surface: str | None = None  # default surface when this 1d material is used as a wall
 
 
 @dataclass
@@ -122,6 +123,8 @@ class Room:
     points: list[tuple[float, float]]
     flip: bool
     desc: str
+    surface: str | None = None  # None = the wall material's default, "" = none
+    edges: set[int] | None = None  # edges that get the surface (edge i: point i -> i+1); None = all
 
 
 @dataclass
@@ -138,6 +141,8 @@ class Area:
     idx: int
     material: str
     points: list[tuple[float, float]]
+    surface: str | None = None  # 1d material along the edges, just outside the polygon
+    edges: set[int] | None = None
 
 
 @dataclass
@@ -303,7 +308,8 @@ def _parse_defs(root, ctx: _Ctx, m: Map):
                 src = ctx.src(el)
                 size = ctx.num(el, "size", -1.0)
                 m.materials[mid] = Material(mid, src, tile, None if size <= 0 else size,
-                                            ctx.num(el, "thickness", 0.25), el.get("desc", ""), ctx.path)
+                                            ctx.num(el, "thickness", 0.25), el.get("desc", ""), ctx.path,
+                                            el.get("surface") or None)
         elif sec.tag == "classes":
             for el in sec:
                 if not isinstance(el.tag, str):
@@ -411,6 +417,10 @@ def load(path: str | Path) -> tuple[Map, Report]:
         _parse_defs(lroot, lctx, m)
     _parse_defs(root, ctx, m)
     _resolve_classes(m, r)
+    for mt in m.materials.values():
+        sm = m.materials.get(mt.surface) if mt.surface else None
+        if mt.surface and (not sm or sm.tile != "1d"):
+            r.errors.append(f"material '{mt.id}': surface '{mt.surface}' must be a known 1d material")
 
     ids = {}
 
@@ -434,6 +444,23 @@ def load(path: str | Path) -> tuple[Map, Report]:
             ctx.err(el, f"material '{mid}' is {mat.tile}, but {attr} needs a {tile} material")
         return mid
 
+    def edges(el):
+        raw = el.get("edges")
+        if raw is None:
+            return None
+        n = len(el.get("points", "").split())
+        try:
+            out = {int(v) for v in raw.replace(",", " ").split()}
+        except ValueError:
+            out = None
+        if out is None or any(not 0 <= i < n for i in out):
+            ctx.err(el, f"'edges' must list edge numbers 0..{n - 1} (edge i runs from point i to i+1), got {raw!r}")
+            return None
+        return out
+
+    def surface(el):
+        return need_mat(el, "surface", "1d", True) if el.get("surface") else el.get("surface")
+
     for el in root:
         if not isinstance(el.tag, str) or el.tag in ("include", "materials", "classes"):
             continue
@@ -450,7 +477,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         ctx.err(c, "merge=... is not supported yet")
                     m.rooms.append(Room(idx[c], c.get("id", ""), need_mat(c, "floor", "2d", True),
                                         need_mat(c, "wall", "1d", True), ctx.points(c, minimum=3),
-                                        ctx.bool(c, "flip"), c.get("desc", "")))
+                                        ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c)))
                 elif c.tag == "door":
                     kind = c.get("kind", "door")
                     if kind not in ("door", "opening"):
@@ -467,7 +494,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     continue
                 claim(c)
                 if c.tag == "area":
-                    lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3)))
+                    lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3),
+                                          surface(c) or None, edges(c)))
                 elif c.tag == "line":
                     lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c), ctx.bool(c, "flip")))
                 elif c.tag == "obj":
@@ -498,6 +526,14 @@ def load(path: str | Path) -> tuple[Map, Report]:
     return m, r
 
 
+def room_surface(m: Map, room: Room) -> str | None:
+    """The surface material a room's walls get: its own `surface`, else its wall material's default."""
+    if room.surface is not None:
+        return room.surface or None
+    mat = m.materials.get(room.wall) if room.wall else None
+    return mat.surface if mat else None
+
+
 def classes_json(m: Map, url) -> dict:
     """Resolved class info for the GUI; `url(path)` turns an asset path into a fetchable URL."""
     rel = lambda p: p.relative_to(m.root_dir).as_posix()
@@ -513,6 +549,7 @@ def classes_json(m: Map, url) -> dict:
                         for s in k.sprites],
         } for k in m.classes.values()},
         "materials": {mt.id: {"file": rel(mt.file), "tile": mt.tile, "src": mt.src and url(mt.src),
-                              "size": mt.size, "thickness": mt.thickness, "desc": mt.desc}
+                              "size": mt.size, "thickness": mt.thickness, "desc": mt.desc,
+                              "surface": mt.surface}
                       for mt in m.materials.values()},
     }

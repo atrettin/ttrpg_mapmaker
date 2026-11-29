@@ -1,25 +1,27 @@
 <library>
   <materials>
-    <material id="carpet" src="assets/carpet.png" tile="2d" size="2" desc="Red patterned cinema carpet."/>
-    <material id="tiles" src="assets/tiles.png" tile="2d" size="2" desc="Beige stone tiles for halls and lobbies."/>
-    <material id="rug" src="assets/rug.png" tile="2d" size="4" desc="Blue rug with gold border; one tile is one rug; tiles align to the map origin, so use a 4x4 area whose corners are multiples of 4."/>
-    <material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" desc="Brick wall; the light cap is the inside face."/>
-    <material id="curtain" src="assets/curtain.png" tile="1d" thickness="0.25" desc="Red velvet stage curtain; the gold rail is the front."/>
+    <material id="carpet" src="assets/carpet.png" tile="2d" size="2" desc="Red patterned cinema carpet." />
+    <material id="tiles" src="assets/tiles.png" tile="2d" size="2" desc="Beige stone tiles for halls and lobbies." />
+    <material id="rug" src="assets/rug.png" tile="2d" size="4" desc="Blue rug with gold border; one tile is one rug; tiles align to the map origin, so use a 4x4 area whose corners are multiples of 4." />
+    <material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" surface="plaster" desc="Brick wall body; plaster on the inside face." />
+    <material id="plaster" src="assets/plaster.png" tile="1d" thickness="0.05" desc="Cream plaster, a wall surface." />
+    <material id="tassel" src="assets/tassel.png" tile="1d" thickness="0.25" size="1" desc="Gold rug fringe; the top edge attaches to the rug." />
+    <material id="curtain" src="assets/curtain.png" tile="1d" thickness="0.25" desc="Red velvet stage curtain; the gold rail is the front." />
   </materials>
   <classes>
     <class id="chair" blocks_movement="true" desc="Cinema seat with armrests, 1x1 cell. Its front (the side you face when seated) points +y (down) at rot=0; use rot=180 to face a screen above.">
       <sprite w="1" h="1">
-        <variant src="assets/chair_a.png"/>
-        <variant src="assets/chair_b.png"/>
+        <variant src="assets/chair_a.png" />
+        <variant src="assets/chair_b.png" />
       </sprite>
       <prop key="material">velvet</prop>
     </class>
-    <class id="screen" blocks_movement="true" desc="Projection screen, 8x0.5 cells, drawn horizontally; viewers sit on its +y side at rot=0.">
-      <sprite w="8" h="0.5" src="assets/screen.png"/>
+    <class id="screen" blocks_movement="true" desc="Projection screen, 8x0.5 cells, drawn horizontally; viewers sit on its +y side at rot=0." blocks_sight="true">
+      <sprite w="8" h="0.5" src="assets/screen.png" />
     </class>
     <class id="lamp" desc="Floor lamp, 1x1 cell, round so orientation does not matter. Emits warm light.">
-      <sprite w="1" h="1" src="assets/lamp.png"/>
-      <light radius="4" color="#ffcc88"/>
+      <sprite w="1" h="1" src="assets/lamp.png" />
+      <light radius="4" color="#ffcc88" />
     </class>
   </classes>
 </library>
