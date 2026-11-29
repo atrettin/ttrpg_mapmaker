@@ -16,7 +16,8 @@ BASES = {"object": {"extends": None, "params": [], "manipulators": ["move", "rot
 FUTURE_BASES = {"scalable", "polygon"}  # reserved names: "not supported yet" instead of "unknown"
 # Manipulators for non-class elements, served to the GUI alongside the classes.
 ELEMENT_MANIPULATORS = {
-    "room": ["move", "vertices"], "hole": ["move", "vertices"], "area": ["move", "vertices"], "line": ["move", "vertices"],
+    "room": ["move", "vertices"], "hole": ["move", "vertices"], "area": ["move", "vertices"],
+    "line": ["move", "width", "vertices"],  # vertex handles drawn last, on top of nearby width handles
     "door": ["move", "segment_ends"], "label": ["move"],
 }
 OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link"}
@@ -177,7 +178,7 @@ class Area:
 class Line:
     idx: int
     material: str
-    points: list[tuple[float, float]]
+    points: list[tuple[float, ...]]  # (x, y), or (x, y, w): the band's width at that point
     flip: bool
     width: float | None = None  # band width; None = the material's thickness (the image is stretched across)
     surface: str | None = None  # 1d material along the band's sides, inside the band
@@ -282,17 +283,21 @@ class _Ctx:
         pts = self.points(el, attr, minimum=1)
         return pts[0] if pts else (0.0, 0.0)
 
-    def points(self, el, attr="points", minimum=2):
+    def points(self, el, attr="points", minimum=2, widths=False):
+        """widths=True (lines): a point may carry a third value, its band width."""
         raw = el.get(attr)
         if raw is None:
             self.err(el, f"missing attribute '{attr}'")
             return []
         try:
             pts = [tuple(float(c) for c in p.split(",")) for p in raw.split()]
-            if any(len(p) != 2 for p in pts):
+            if any(not 2 <= len(p) <= (3 if widths else 2) for p in pts):
                 raise ValueError
         except ValueError:
-            self.err(el, f"'{attr}' must look like 'x,y x,y ...', got {raw!r}")
+            self.err(el, f"'{attr}' must look like 'x,y{',width' if widths else ''} x,y ...', got {raw!r}")
+            return []
+        if any(len(p) == 3 and not 0 <= p[2] < float("inf") for p in pts):  # also rejects nan
+            self.err(el, f"point widths in '{attr}' must be non-negative numbers, got {raw!r}")
             return []
         if len(pts) < minimum:
             self.err(el, f"'{attr}' needs at least {minimum} points")
@@ -591,7 +596,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     if width is not None and width < 0:
                         ctx.err(c, f"'width' must be positive, got {c.get('width')!r}")
                         width = None
-                    lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c, minimum=2),
+                    lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c, minimum=2, widths=True),
                                           ctx.bool(c, "flip"), width, surface(c) or None, edges(c, sides=True),
                                           ctx.bool(c, "smooth")))
                 elif c.tag == "obj":

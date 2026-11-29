@@ -53,6 +53,7 @@ project/
     <area material="grass" points="2,12 8,12 8,16 2,16" blend="0.5"/>  <!-- soft edge 0.5 cells wide (terrain) -->
     <line material="curtain" points="5,2.8 17,2.8" flip="true"/>   <!-- 1D-tiled polyline -->
     <line material="stairs" points="11,5.5 11,15.5" width="2" surface="aislelight"/>  <!-- path/stairs; optional side strips -->
+    <line material="stairs" points="4,5,2 4,9,1.5 6,12,0.8"/>   <!-- x,y,width: per-point width, the path tapers -->
     <line id="up" material="stairs" points="24,6 30,6" link="upper.map.xml#down"/>  <!-- leads to element "down" of another map -->
     <area material="water" smooth="true" points="3,3 7,2 8,6 4,7"/>   <!-- smooth: a curve through the points (also room, line) -->
     <label x="26" y="12" text="Lobby" size="0.6"/>
@@ -103,6 +104,9 @@ Library definitions:
   step or stretch of path). The texture runs on through bends, which are mitred. `width` overrides the material's
   thickness (the image is stretched across). `surface` puts a strip inside the band along its sides (railings, edge
   lights, verges); `edges="0"` = left side only, `"1"` = right side only (of travel). Draw stairs from bottom to top.
+- **Tapered lines**: a line point may carry a third value, the band's width there: `points="2,3,1.5 6,3,0.6"` narrows
+  from 1.5 to 0.6 (a path that narrows, a river mouth). Points without one use `width` (or the material's thickness).
+  Side surfaces follow the tapered edges; on a smooth line the width tapers along the curve. Only `<line>` takes it.
 - **Floors are maps, linked**: each floor is its own `*.map.xml`. `link="upper.map.xml#down"` on any room, door,
   area, line, obj or label says it leads there; `#down` is the `id` of the element you arrive at (give it one), and
   without `#id` it just opens that map. Link stairs both ways, and draw them on the same spot on both floors. `check`

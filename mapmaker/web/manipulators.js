@@ -8,7 +8,7 @@
 
 export const fmt = v => String(+(+v).toFixed(3));
 export const parsePts = s => (s || '').trim().split(/\s+/).filter(Boolean).map(p => p.split(',').map(Number));
-export const fmtPts = pts => pts.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
+export const fmtPts = pts => pts.map(p => p.map(fmt).join(',')).join(' ');  // keeps a line point's width (x,y,w)
 // Same uniform Catmull-Rom curve as render.smooth: n points per edge, every coordinate interpolated.
 export function smooth(pts, closed, n = 8) {
   const m = pts.length;
@@ -26,6 +26,17 @@ export function smooth(pts, closed, n = 8) {
 }
 const num = (el, a, d = 0) => (el.hasAttribute(a) ? +el.getAttribute(a) : d);
 const snap = (v, free) => (free ? v : Math.round(v));
+// A line point's band width: its own third value, else width=, else the material's thickness (ctx.thickness).
+const widthAt = (el, ctx, p) => p[2] ?? (num(el, 'width') || ctx.thickness || 0.25);
+// Unit normal (right of travel) at vertex i of an open polyline; on a smooth line, the curve's own tangent there.
+function normalAt(pts, i, smoothed) {
+  const u = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+  const a = pts[Math.max(0, i - 1)], v = pts[i], b = pts[Math.min(pts.length - 1, i + 1)];
+  let t = smoothed ? u(a, b) : [u(a, v), u(v, b)].reduce((s, d) => [s[0] + d[0], s[1] + d[1]]);
+  if (Math.hypot(...t) < 1e-9) t = i > 0 ? u(a, v) : u(v, b);  // a doubled-back vertex: use the incoming segment
+  const [tx, ty] = u([0, 0], t);
+  return [-ty, tx];
+}
 
 export const manipulators = {
   move: {
@@ -33,7 +44,7 @@ export const manipulators = {
     handles: () => [],
     drag(el, ctx, id, p, start) {
       const dx = snap(p.x - start.x, ctx.free), dy = snap(p.y - start.y, ctx.free);
-      if (el.hasAttribute('points')) return { points: fmtPts(parsePts(el.getAttribute('points')).map(([x, y]) => [x + dx, y + dy])) };
+      if (el.hasAttribute('points')) return { points: fmtPts(parsePts(el.getAttribute('points')).map(([x, y, ...w]) => [x + dx, y + dy, ...w])) };
       if (el.hasAttribute('from')) {
         const sh = a => fmtPts(parsePts(el.getAttribute(a)).map(([x, y]) => [x + dx, y + dy]));
         return { from: sh('from'), to: sh('to') };
@@ -70,7 +81,12 @@ export const manipulators = {
       const pts = parsePts(el.getAttribute('points'));
       const q = [snap(p.x, ctx.free), snap(p.y, ctx.free)];
       const i = +id.slice(1);
-      if (id[0] === 'v') pts[i] = q; else pts.splice(i + 1, 0, q);
+      if (id[0] === 'v') pts[i] = [...q, ...pts[i].slice(2)];  // keep the vertex's width
+      else {
+        const [a, b] = [pts[i], pts[(i + 1) % pts.length]];
+        if (a.length > 2 || b.length > 2) q.push((widthAt(el, ctx, a) + widthAt(el, ctx, b)) / 2);
+        pts.splice(i + 1, 0, q);
+      }
       return { points: fmtPts(pts) };
     },
     // double-click on a vertex removes it
@@ -79,6 +95,25 @@ export const manipulators = {
       const min = el.tagName === 'line' ? 2 : 3;
       if (id[0] !== 'v' || pts.length <= min) return null;
       pts.splice(+id.slice(1), 1);
+      return { points: fmtPts(pts) };
+    },
+  },
+
+  // line only: one handle per vertex on the band's right edge; dragging it sets that point's width (x,y,w)
+  width: {
+    handles(el, ctx) {
+      const pts = parsePts(el.getAttribute('points')), sm = el.getAttribute('smooth') === 'true';
+      return pts.map((p, i) => {
+        const [nx, ny] = normalAt(pts, i, sm), h = widthAt(el, ctx, p) / 2;
+        return { id: `w${i}`, x: p[0] + nx * h, y: p[1] + ny * h, minor: true };
+      });
+    },
+    drag(el, ctx, id, p) {
+      const pts = parsePts(el.getAttribute('points')), i = +id.slice(1);
+      const [nx, ny] = normalAt(pts, i, el.getAttribute('smooth') === 'true');
+      let w = 2 * Math.abs((p.x - pts[i][0]) * nx + (p.y - pts[i][1]) * ny);
+      if (!ctx.free) w = Math.round(w / 0.05) * 0.05;
+      pts[i] = [pts[i][0], pts[i][1], w];
       return { points: fmtPts(pts) };
     },
   },

@@ -156,24 +156,30 @@ def _pts(pts) -> str:
     return " ".join(f"{_f(x)},{_f(y)}" for x, y in pts)
 
 
-def _band(a, b, y0, y1, start, end, fill, idx_attr="", offset=0.0, th=None):
+def _band(a, b, y0, y1, start, end, fill, idx_attr="", offset=0.0, th=None, yb=None):
     """A 1D-tiled quad along a->b covering local y in [y0, y1] (y = right of travel), pattern starting at a.
 
     start/end are (x at y0, x at y1), relative to a and to b: (0, 0) is a square end, (k*y0, k*y1) a mitre.
     The quad is drawn centred on its own y range, so a material's pattern (centred, height = thickness) fits it.
     `offset` shifts the pattern back along the edge (to continue it from earlier segments); `th` is the pattern's
     height when it differs from y1 - y0, and the image is then stretched across the band.
+    `yb` is the (y0, y1) range at b when it differs (a trapezoid): the pattern is skewed to follow the centre line
+    and stretched by the wider end.
     """
+    yb = yb or (y0, y1)
     length = math.hypot(b[0] - a[0], b[1] - a[1])
     ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
-    c = (y0 + y1) / 2
-    sy = (y1 - y0) / th if th else 1.0
-    pts = [(offset + x, (y - c) / sy) for x, y in
-           ((start[0], y0), (length + end[0], y0), (length + end[1], y1), (start[1], y1))]
+    c, cb = (y0 + y1) / 2, (yb[0] + yb[1]) / 2
+    slope = (cb - c) / length if length > EPS else 0.0
+    sy = max(y1 - y0, yb[1] - yb[0]) / th if th else 1.0
+    sy = sy or 1.0  # a zero-width band: nothing to stretch
+    pts = [(offset + x, (y - c - x * slope) / sy) for x, y in
+           ((start[0], y0), (length + end[0], yb[0]), (length + end[1], yb[1]), (start[1], y1))]
+    skew = f" skewY({_f(math.degrees(math.atan(slope)))})" if abs(slope) > EPS else ""
     stretch = f" scale(1,{_f(sy)})" if abs(sy - 1) > EPS else ""
     shift = f" translate({_f(-offset)},0)" if offset else ""
-    return (f'<polygon{idx_attr} points="{_pts(pts)}" fill="{fill}" '
-            f'transform="translate({_f(a[0])},{_f(a[1])}) rotate({_f(ang)}) translate(0,{_f(c)}){stretch}{shift}"/>')
+    return (f'<polygon{idx_attr} points="{_pts(pts)}" fill="{fill}" transform="translate({_f(a[0])},{_f(a[1])}) '
+            f'rotate({_f(ang)}) translate(0,{_f(c)}){skew}{stretch}{shift}"/>')
 
 
 def _edge_surfaces(pts, edges, y0, y1, yref, fill, idx_attr, pieces=None):
@@ -201,22 +207,34 @@ def _edge_surfaces(pts, edges, y0, y1, yref, fill, idx_attr, pieces=None):
 
 def _line_bands(m: Map, ln: Line, fill, idx_attr):
     """A line's band (mitred joints, square ends, the pattern running on through the joints), then its side
-    surfaces: inside the band along its left (edge 0) and right (edge 1) side, the image's top edge facing in."""
+    surfaces: inside the band along its left (edge 0) and right (edge 1) side, the image's top edge facing in.
+    A point's third value is the band's width there (a taper); the joints offset each side by half the joint's width
+    along the mitre, so both outlines stay continuous."""
     mat = m.materials[ln.material]
     w = ln.width or mat.thickness
     smat = m.materials.get(ln.surface) if ln.surface else None
-    strips = [(-w / 2, -w / 2 + smat.thickness, True), (w / 2 - smat.thickness, w / 2, False)] if smat and smat.src else []
-    strips = [s for i, s in enumerate(strips) if ln.edges is None or i in ln.edges]
-    pts = shape(ln)
+    st = smat.thickness if smat and smat.src else None
+    sides = [s for s in (0, 1) if st is not None and (ln.edges is None or s in ln.edges)]
+    strip = lambda s, w: (-w / 2, -w / 2 + st) if s == 0 else (w / 2 - st, w / 2)  # (y0, y1) of a side at width w
+    if any(len(p) > 2 for p in ln.points):  # fill in the missing widths before smoothing, so they interpolate
+        full = [(p[0], p[1], p[2] if len(p) > 2 else w) for p in ln.points]
+        pts = smooth(full, False) if ln.smooth else full
+        ws = [max(0.0, p[2]) for p in pts]  # the curve can overshoot below 0 between thin points
+    else:
+        pts = shape(ln)
+        ws = [w] * len(pts)
     mit = mitres(pts, False)
     out, sfx, run = [], [], 0.0
+    # shortcut: each segment stretches the image by its wider end, so a taper shows a small seam at every joint;
+    # upgrade to a mesh/per-slice stretch if seams show on strong tapers
     for i, (a, b) in enumerate(zip(pts, pts[1:])):
-        ka, kb = mit[i][1], mit[i + 1][0]
-        out.append(_band(a, b, -w / 2, w / 2, (-ka * w / 2, ka * w / 2), (-kb * w / 2, kb * w / 2),
-                         fill(ln.material, ln.flip), idx_attr, run, mat.thickness))
-        for y0, y1, flipped in strips:
-            sfx.append(_band(a, b, y0, y1, (ka * y0, ka * y1), (kb * y0, kb * y1), fill(ln.surface, flipped),
-                             idx_attr, run))
+        ka, kb, wa, wb = mit[i][1], mit[i + 1][0], ws[i], ws[i + 1]
+        out.append(_band(a, b, -wa / 2, wa / 2, (-ka * wa / 2, ka * wa / 2), (-kb * wb / 2, kb * wb / 2),
+                         fill(ln.material, ln.flip), idx_attr, run, mat.thickness, (-wb / 2, wb / 2)))
+        for s in sides:
+            (y0, y1), yb = strip(s, wa), strip(s, wb)
+            sfx.append(_band(a, b, y0, y1, (ka * y0, ka * y1), (kb * yb[0], kb * yb[1]), fill(ln.surface, s == 0),
+                             idx_attr, run, yb=yb))
         run += math.hypot(b[0] - a[0], b[1] - a[1])
     return out + sfx
 

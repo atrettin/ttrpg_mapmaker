@@ -179,6 +179,48 @@ def test_line_width_continuity_and_sides(tmp_path):
     assert len(left) == 2 and all("m-plaster-f" in b for b in left)  # left side only, top edge facing in
 
 
+def world(poly):
+    """The world coordinates of a rendered <polygon>'s points, applying its transform list."""
+    import math
+    pts = [tuple(map(float, p.split(","))) for p in re.search(r'points="([^"]*)"', poly).group(1).split()]
+    for op, args in reversed(re.findall(r"(\w+)\(([^)]*)\)", re.search(r'transform="([^"]*)"', poly).group(1))):
+        v = [float(a) for a in args.split(",")]
+        if op == "translate":
+            pts = [(x + v[0], y + v[1]) for x, y in pts]
+        elif op == "scale":
+            pts = [(x * v[0], y * v[1]) for x, y in pts]
+        elif op == "skewY":
+            pts = [(x, y + x * math.tan(math.radians(v[0]))) for x, y in pts]
+        else:
+            c, s = math.cos(math.radians(v[0])), math.sin(math.radians(v[0]))
+            pts = [(x * c - y * s, x * s + y * c) for x, y in pts]
+    return [(round(x, 3), round(y, 3)) for x, y in pts]
+
+
+def test_line_per_vertex_widths(tmp_path):
+    mp = copy_example(tmp_path)
+    before = svg(mp)[0]
+    edit(mp, 'points="5,2.8 17,2.8" flip="true"', 'points="1,1,2 5,1 5,4,0.5" width="1" surface="plaster" flip="true"')
+    text, m, r = svg(mp)
+    ln = m.layers[0].items[1]
+    assert r.errors == [] and ln.points == [(1, 1, 2), (5, 1), (5, 4, 0.5)]
+    a, b = [world(p) for p in surfaces(text, "curtain", ln.idx)]
+    assert set(a[:1] + a[3:]) == {(1, 0), (1, 2)}  # 2 wide at the start (square end)
+    assert set(b[1:3]) == {(4.75, 4), (5.25, 4)}  # 0.5 wide at the end
+    assert set(a[1:3]) == {b[0], b[3]} == {(4.5, 1.5), (5.5, 0.5)}  # continuous joint; the middle falls back to 1
+    sides = [world(p) for p in surfaces(text, "plaster", ln.idx)]
+    assert len(sides) == 4 and (1, 0) in sides[0] + sides[1] and (5.25, 4) in sides[2] + sides[3]
+    assert "skewY" not in before  # untapered lines render as before (no skew); the other tests pin the rest
+    edit(mp, 'points="1,1,2 5,1 5,4,0.5"', 'smooth="true" points="0,0,2 2,0,0 4,0,0 6,0,2"')
+    assert not any("scale(1,-" in p for p in surfaces(svg(mp)[0], "curtain", ln.idx))  # the curve overshoots below 0 between the thin points: clamped
+    edit(mp, 'smooth="true" points="0,0,2 2,0,0 4,0,0 6,0,2"', 'points="1,1,2 5,1 5,4,0.5"')
+    for old, bad, msg in (("1,1,2 5,1 5,4,0.5", "1,1,2,3 5,1", "must look like"), ("1,1,2,3", "1,1,-1", "non-negative")):
+        edit(mp, old, bad)
+        assert any(msg in e for e in load(mp)[1].errors), bad
+    edit(mp, 'points="1,1 21,1', 'points="1,1,1 21,1')  # only lines take widths
+    assert any("<room>: 'points' must look like 'x,y x,y" in e for e in load(mp)[1].errors)
+
+
 def test_line_errors(tmp_path):
     mp = copy_example(tmp_path)
     edit(mp, 'points="5,2.8 17,2.8"', 'points="5,2.8 17,2.8" width="-1" edges="2"')

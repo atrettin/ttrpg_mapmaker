@@ -270,7 +270,7 @@ function drawOverlay(preview) {
     const tmp = el.cloneNode(true);  // preview geometry = element with the dragged attributes applied
     if (preview) setAttrs(tmp, preview);
     drawGeometry(ov, tmp, outline);
-    const ctx = { radius: objRadius(tmp) };
+    const ctx = manipCtx(tmp, false);
     for (const name of manipulatorsFor(el, S.info)) {
       for (const h of manipulators[name].handles(tmp, ctx)) {
         svgEl('circle', {
@@ -306,12 +306,15 @@ function objRadius(el) {
   return s ? Math.max(s.w, s.h) / 2 * (+el.getAttribute('scale') || 1) : 0.5;
 }
 
+// What a manipulator may need besides the element: Alt held, object radius, a line material's thickness.
+const manipCtx = (el, free) => ({ free, radius: objRadius(el), thickness: S.info.materials[el.getAttribute('material')]?.thickness });
+
 function drawGeometry(ov, el, style) {
   const t = el.tagName;
   if (el.hasAttribute('points')) {
     const pts = parsePts(el.getAttribute('points'));
     const curve = el.getAttribute('smooth') === 'true' ? smooth(pts, t !== 'line') : pts;
-    svgEl(t === 'line' ? 'polyline' : 'polygon', { points: fmtPts(curve), ...style }, ov);
+    svgEl(t === 'line' ? 'polyline' : 'polygon', { points: fmtPts(curve.map(p => p.slice(0, 2))), ...style }, ov);
   } else if (t === 'door') {
     const [[ax, ay]] = parsePts(el.getAttribute('from')), [[bx, by]] = parsePts(el.getAttribute('to'));
     svgEl('line', { x1: ax, y1: ay, x2: bx, y2: by, ...style, 'stroke-width': px(5) }, ov);
@@ -877,7 +880,7 @@ vp.addEventListener('pointermove', e => {
   }
   if (d.kind === 'handle') {
     const el = elAt(S.sel.idx);
-    d.attrs = manipulators[d.name].drag(el, { free: e.altKey, radius: objRadius(el) }, d.id, p, d.start);
+    d.attrs = manipulators[d.name].drag(el, manipCtx(el, e.altKey), d.id, p, d.start);
     d.moved ||= Math.hypot(p.x - d.start.x, p.y - d.start.y) > 0.1;
     // live preview: objects move/rotate in place; everything else shows its new outline
     const g = $(`#map [data-idx="${S.sel.idx}"]`);

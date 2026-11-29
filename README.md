@@ -25,6 +25,8 @@ Try the example: `mapmaker serve examples/cinema/main.map.xml`.
 Cmd/Ctrl+D duplicate · arrows nudge (Alt: 0.1) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·
 G grid · Light toggles lights and shadows (maps with `ambient` < 1) · 0 fit view · Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
 pinch or Ctrl/Cmd+wheel to zoom.
+A selected line shows a small handle on its edge at every vertex: drag it to set the line's width there
+(it tapers; 0.05 steps, Alt = free).
 Click a class to edit it (variants, size, flags) in the Inspector and to stamp it.
 The dropdown next to the title switches between the project's maps (floors) and creates new ones; double-click
 stairs with a `link` to go to the other floor.

@@ -32,6 +32,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
   pillar, in the dd2vtt walls too); `wall=""` makes an abyss whose `surface` is a rim. Hole tool (H) in the GUI;
   moving a room moves its holes.
+- Per-vertex line widths: `points="2,3,1.5 6,3,0.6"` (x,y,width) tapers a line; joints stay continuous, side surfaces
+  follow the edges, smooth lines taper along the curve. Width handles on each vertex in the GUI.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -42,7 +44,7 @@ with "not supported yet", so turning them on later doesn't change existing files
   Needs polygon booleans.
 - **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
   `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
-- **Per-vertex line widths** (paths that narrow), and a `<stairs>` element with up/down direction.
+- A `<stairs>` element with up/down direction.
 - **Hex grid.**
 
 ### Rendering and export
@@ -74,6 +76,8 @@ Simplifications that work for now; revisit if they cause trouble.
 - A T-junction (a room corner touching another room's wall) isn't joined: the corner's mitre just sits on top of the
   other wall's core, which looks right as long as both walls have the same thickness.
 - A line's `width` stretches its image across instead of tiling it, so a very wide path distorts its texture.
+- A tapered line stretches its image per segment by the segment's wider end, so the texture height jumps a little at
+  each joint ([render.py](../mapmaker/render.py)).
 - Line side surfaces cover the whole length; to rail only part of a path, split it into two lines.
 - Doors on smooth rooms are not supported yet (`check` rejects them): the wall follows the curve, not the edge.
 - `check` tests hole vertices against the room's raw polygon, not its smooth curve, and doesn't detect holes that
