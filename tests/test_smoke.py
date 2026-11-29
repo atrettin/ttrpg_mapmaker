@@ -26,7 +26,7 @@ def edit(path, old, new):
 
 
 def test_example_is_clean():
-    for name in ("main.map.xml", "booth.map.xml"):
+    for name in ("main.map.xml", "booth.map.xml", "grotto.map.xml"):
         _, r = load(EX / name)
         assert r.errors == [] and r.warnings == [], name
 

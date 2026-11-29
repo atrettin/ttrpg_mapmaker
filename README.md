@@ -19,7 +19,8 @@ mapmaker render mymap/main.map.xml -o map.png --grid
 mapmaker export mymap/main.map.xml -o map.dd2vtt
 mapmaker asset add chair.png --kind sprite --desc "Wooden chair, front faces +y at rot=0"
 ```
-Try the example: `mapmaker serve examples/cinema/main.map.xml`.
+Try the example: `mapmaker serve examples/cinema/main.map.xml`. Stairs in the lobby lead up to the projection
+booth, and a trap door behind the screen leads down to a lit cave grotto (`grotto.map.xml`).
 
 **GUI keys:** V select · W room · H hole (pillar/abyss in a room) · D door · A area · L line · S stamp · R rotate 90° (Shift: −90°) · F flip · C smooth (also while drawing) ·
 Cmd/Ctrl+D duplicate · arrows nudge (Alt: 0.1) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·

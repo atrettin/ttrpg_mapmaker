@@ -9,6 +9,11 @@
     <material id="stairs" src="assets/stairs.png" tile="1d" thickness="2" size="0.5" desc="Carpeted steps with brass nosing, for a line along the stairway (first point at the bottom); one tile is one step; set width= to make it narrower or wider." />
     <material id="aislelight" src="assets/aislelight.png" tile="1d" thickness="0.1" size="0.5" desc="LED step lights along the side of an aisle; use as a stair line's surface." />
     <material id="curtain" src="assets/curtain.png" tile="1d" thickness="0.25" desc="Red velvet stage curtain; the gold rail is the front." />
+    <material id="cavefloor" src="assets/cavefloor.png" tile="2d" size="3" desc="Mottled grey-brown cave stone with cracks and grit." />
+    <material id="rock" src="assets/rock.png" tile="1d" thickness="0.4" size="1.6" desc="Rough dark cave rock, a wall body for caves and pillars; no surface." />
+    <material id="dirtpath" src="assets/dirtpath.png" tile="1d" thickness="1.2" size="2" desc="Packed earth path with pebbles and soft edges, for a line along a trail; set width= or per-point widths to taper it." />
+    <material id="water" src="assets/water.png" tile="2d" size="3" desc="Shallow blue-green translucent water with ripples; use as an area, ideally with blend=." />
+    <material id="cliff" src="assets/cliff.png" tile="1d" thickness="0.5" size="2" desc="Dark crumbling cliff rim; the top edge is the drop. Use as the surface of an abyss hole (wall=&quot;&quot;)." />
   </materials>
   <classes>
     <class id="chair" blocks_movement="true" desc="Cinema seat with armrests, 1x1 cell. Its front (the side you face when seated) points +y (down) at rot=0; use rot=180 to face a screen above.">
@@ -24,6 +29,28 @@
     <class id="lamp" desc="Floor lamp, 1x1 cell, round so orientation does not matter. Emits warm light.">
       <sprite w="1" h="1" src="assets/lamp.png" />
       <light radius="4" color="#ffcc88" />
+    </class>
+    <class id="torch" desc="Wall torch on an iron plate, 0.6x0.6 cells. At rot=0 the plate is on the -y side (mount it on a wall above) and the flame faces +y. Emits warm light.">
+      <sprite w="0.6" h="0.6">
+        <variant src="assets/torch.png" />
+      </sprite>
+      <light radius="5" color="#ffb060" />
+    </class>
+    <class id="mushroom" desc="Cluster of glowing cave mushrooms, 1x1 cell, round so orientation does not matter. Emits a faint cyan light.">
+      <sprite w="1" h="1">
+        <variant src="assets/mushroom.png" />
+      </sprite>
+      <light radius="2.5" color="#60ffd0" />
+    </class>
+    <class id="trapdoor" desc="Wooden trap door in the floor, 1x1 cell, top-down; hinges on the -y side and ring pull on the +y side at rot=0.">
+      <sprite w="1" h="1">
+        <variant src="assets/trapdoor.png" />
+      </sprite>
+    </class>
+    <class id="ladder" desc="Wooden ladder seen from above, 0.6x1.2 cells, leaning on a wall: at rot=0 its top (and the shaft it climbs into) is on the -y side.">
+      <sprite w="0.6" h="1.2">
+        <variant src="assets/ladder.png" />
+      </sprite>
     </class>
   </classes>
 </library>

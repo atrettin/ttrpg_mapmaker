@@ -34,6 +34,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   moving a room moves its holes.
 - Per-vertex line widths: `points="2,3,1.5 6,3,0.6"` (x,y,width) tapers a line; joints stay continuous, side surfaces
   follow the edges, smooth lines taper along the curve. Width handles on each vertex in the GUI.
+- The cinema has a trap door down to a cave grotto (grotto.map.xml) showing curves, holes, tapering paths, blending
+  and lights.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them

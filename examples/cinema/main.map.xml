@@ -16,6 +16,7 @@
     <line id="lobby-stairs" material="stairs" points="23.5,6 29.5,6" width="1" link="booth.map.xml#booth-stairs" desc="Stairs up to the projection booth." />
   </layer>
   <layer id="furniture" name="Furniture">
+    <obj id="trapdoor" class="trapdoor" x="13.5" y="1.7" link="grotto.map.xml#grotto-ladder" desc="Hidden trap door behind the screen, down to the grotto." />
     <obj id="screen" class="screen" x="11" y="2" rot="0" />
     <obj class="chair" x="6.5" y="6.5" rot="180" />
     <obj class="chair" x="7.5" y="6.5" rot="180" />
