@@ -147,6 +147,17 @@ async function refresh() {
   drawOverlay();
 }
 
+// Zoom to z, keeping viewport point (mx, my) fixed; defaults to the viewport centre.
+function zoomTo(z, mx, my) {
+  const r = vp.getBoundingClientRect();
+  mx ??= r.width / 2; my ??= r.height / 2;
+  z = Math.min(8, Math.max(0.1, z));
+  S.panX = mx - (mx - S.panX) * z / S.zoom; S.panY = my - (my - S.panY) * z / S.zoom; S.zoom = z;
+  applyView();
+}
+$('#zoom').oninput = e => zoomTo(2 ** +e.target.value);
+$('#zoom-pct').onclick = fitView;
+
 function fitView() {
   const r = vp.getBoundingClientRect(), { width: W, height: H } = S.info.map;
   S.zoom = Math.min(r.width / (W * BASE), r.height / (H * BASE)) * 0.95;
@@ -157,6 +168,8 @@ function fitView() {
 
 function applyView() {
   $('#world').style.transform = `translate(${S.panX}px, ${S.panY}px) scale(${S.zoom})`;
+  $('#zoom').value = Math.log2(S.zoom);
+  $('#zoom-pct').textContent = `${Math.round(S.zoom * 100)}%`;
   drawOverlay();
 }
 
@@ -645,11 +658,13 @@ vp.addEventListener('contextmenu', e => e.preventDefault());
 vp.addEventListener('wheel', e => {
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) {  // pinch or Ctrl/Cmd+wheel: zoom around the cursor
-    const r = vp.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-    const z = Math.min(8, Math.max(0.1, S.zoom * Math.exp(-e.deltaY * 0.01)));
-    S.panX = mx - (mx - S.panX) * z / S.zoom; S.panY = my - (my - S.panY) * z / S.zoom; S.zoom = z;
-  } else { S.panX -= e.deltaX; S.panY -= e.deltaY; }
-  applyView();
+    // A pinch sends many small deltas; a mouse wheel notch sends one big one (~100 px, or 3 lines).
+    // Capping each event keeps pinch unchanged and makes one notch ~10%.
+    // ponytail: magnitude heuristic; a very fast pinch is capped a little too.
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    const r = vp.getBoundingClientRect();
+    zoomTo(S.zoom * Math.exp(-Math.max(-10, Math.min(10, dy)) * 0.01), e.clientX - r.left, e.clientY - r.top);
+  } else { S.panX -= e.deltaX; S.panY -= e.deltaY; applyView(); }
 }, { passive: false });
 
 // ---------- keyboard ----------

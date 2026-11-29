@@ -22,7 +22,7 @@ body {
 #status { grid-area: status; padding: 4px 10px; border-top: 1px solid var(--line); background: var(--panel);
   color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status.error { color: var(--danger); }
-.group { display: flex; gap: 2px; }
+.group { display: flex; gap: 2px; align-items: center; }
 button, .button, select, input { font: inherit; color: inherit; }
 button, .button { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px;
   cursor: pointer; text-decoration: none; }
