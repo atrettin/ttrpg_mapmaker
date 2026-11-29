@@ -6,16 +6,7 @@ import sys
 from pathlib import Path
 
 from . import assets
-from .model import load
-
-NEW_MAP = """<map version="1" name="{name}" width="30" height="20" ppc="100">
-  <include src="library.xml"/>
-  <base>
-    <background color="#1b1b1b"/>
-  </base>
-  <layer id="objects" name="Objects"/>
-</map>
-"""
+from .model import NEW_MAP, load
 
 
 def _load_ok(path):
@@ -36,7 +27,8 @@ def cmd_new(a):
     mp = d / "main.map.xml"
     if mp.exists():
         sys.exit(f"{mp} already exists")
-    mp.write_text(NEW_MAP.format(name=d.resolve().name), encoding="utf-8")
+    mp.write_text(NEW_MAP.format(name=d.resolve().name, width=30, height=20, ppc=100, include="library.xml"),
+                  encoding="utf-8")
     print(mp)
 
 

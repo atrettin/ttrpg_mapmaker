@@ -18,6 +18,9 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   surfaces on `<area>` (rug fringe), mitred `<line>` joints, Surface button in the Materials panel.
 - Paths and stairs as lines: `width` on `<line>`, the texture continues through bends, side `surface`/`edges`
   (railings, step lights). The cinema has tiered rows with three lit stair aisles.
+- Multi-level linking: `link="other.map.xml#id"` on any element (checked by `check`), a map switcher with
+  "New map…" in the toolbar, double-click or "Go to" follows a link (the browser's back button goes back). The cinema
+  lobby has stairs up to a projection booth (booth.map.xml).
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -32,7 +35,6 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Curves** (caves, round path bends, `smooth="true"` on lines). Free (Alt) vertices cover this for now.
 - **Per-vertex line widths** (paths that narrow), and a `<stairs>` element with up/down direction.
 - **Hex grid.**
-- **Multi-level linking**: stairs between maps (each floor is already its own map file).
 
 ### Rendering and export
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
@@ -65,6 +67,9 @@ Simplifications that work for now; revisit if they cause trouble.
   other wall's core, which looks right as long as both walls have the same thickness.
 - A line's `width` stretches its image across instead of tiling it, so a very wide path distorts its texture.
 - Line side surfaces cover the whole length; to rail only part of a path, split it into two lines.
+- Maps must sit directly in the project folder (no subfolders) for the switcher and links to find them.
+- Links are GUI/agent-only: Universal VTT has no way to link maps, so exports drop them.
+- Undoing an edit made on another map first switches to that map.
 - The server uses one global lock; fine for a single local user ([server.py](../mapmaker/server.py)).
 - Wheel zoom caps each event's delta, because a macOS pinch and Ctrl+wheel are the same event. A very fast pinch is
   capped a little too ([app.js](../mapmaker/web/app.js)).

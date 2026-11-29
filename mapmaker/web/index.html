@@ -10,6 +10,7 @@
 <body>
 <header id="toolbar">
   <strong id="title">Map Maker</strong>
+  <select id="map-pick" title="Switch to another map (floor) of this project"></select>
   <div class="group" id="tools">
     <button data-tool="select" title="Select / move (V)">Select</button>
     <button data-tool="room" title="Room: click vertices or drag a rectangle (W)">Room</button>
@@ -31,8 +32,8 @@
     <button id="zoom-pct" title="Fit map to window (0)">100%</button>
   </label>
   <div class="group">
-    <a class="button" href="/api/export.png" download>PNG</a>
-    <a class="button" href="/api/export.dd2vtt" download>dd2vtt</a>
+    <a class="button" id="export-png" href="/api/export.png" download>PNG</a>
+    <a class="button" id="export-vtt" href="/api/export.dd2vtt" download>dd2vtt</a>
   </div>
 </header>
 

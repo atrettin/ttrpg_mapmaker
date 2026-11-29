@@ -29,7 +29,7 @@ file; it reloads automatically when you write, so make focused edits, not whole-
 ```
 project/
   library.xml       <library><materials>…</materials><classes>…</classes></library>  (shared by all maps)
-  main.map.xml      a map; more *.map.xml for more maps/floors
+  main.map.xml      a map; more *.map.xml for more maps/floors (all directly in the project folder)
   assets/           images
 ```
 
@@ -48,6 +48,7 @@ project/
     <area material="rug" points="24,8 28,8 28,12 24,12" surface="tassel" edges="1,3"/>  <!-- 2D-tiled polygon; optional edge strip -->
     <line material="curtain" points="5,2.8 17,2.8" flip="true"/>   <!-- 1D-tiled polyline -->
     <line material="stairs" points="11,5.5 11,15.5" width="2" surface="aislelight"/>  <!-- path/stairs; optional side strips -->
+    <line id="up" material="stairs" points="24,6 30,6" link="upper.map.xml#down"/>  <!-- leads to element "down" of another map -->
     <label x="26" y="12" text="Lobby" size="0.6"/>
   </layer>
   <layer id="gm" name="GM notes" gm="true"> … </layer>             <!-- GM-only content (labels, secrets) -->
@@ -87,6 +88,10 @@ Library definitions:
   step or stretch of path). The texture runs on through bends, which are mitred. `width` overrides the material's
   thickness (the image is stretched across). `surface` puts a strip inside the band along its sides (railings, edge
   lights, verges); `edges="0"` = left side only, `"1"` = right side only (of travel). Draw stairs from bottom to top.
+- **Floors are maps, linked**: each floor is its own `*.map.xml`. `link="upper.map.xml#down"` on any room, door,
+  area, line, obj or label says it leads there; `#down` is the `id` of the element you arrive at (give it one), and
+  without `#id` it just opens that map. Link stairs both ways, and draw them on the same spot on both floors. `check`
+  verifies that the file and the id exist. The GUI follows links on double-click; exports ignore them.
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.

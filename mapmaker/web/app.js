@@ -7,7 +7,7 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const BASE = 40; // screen px per cell at zoom 1
 
 const S = {
-  mapPath: null, docs: {}, info: null,
+  mapPath: null, maps: [], docs: {}, info: null,  // mapPath: the open map, relative to the project folder
   tool: 'select', sel: null,            // sel = {idx} in the map file
   selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
@@ -103,8 +103,10 @@ function recordExternal(path, text, hash) {
 }
 
 async function history(from, to) {
-  const e = from.pop();
+  const e = from[from.length - 1];
   if (!e) return;
+  if (S.maps.includes(e.path) && e.path !== S.mapPath) await openMap(e.path);  // undo where the edit happened
+  from.pop();
   const d = S.docs[e.path];
   const r = await put(e.path, e.before, d.hash);
   if (!r.ok) { status(r.body?.error || 'undo failed', true); from.push(e); return; }
@@ -113,11 +115,16 @@ async function history(from, to) {
   await refresh();
 }
 
+const q = () => `map=${encodeURIComponent(S.mapPath || '')}`;  // which map a request is about
+
 async function poll() {
   if (S.busy || S.drag) return;
-  const r = await api('/api/state').catch(() => null);
+  const want = S.mapPath;
+  const r = await api(`/api/state?${q()}`).catch(() => null);
   if (!r?.ok) return status('Server not reachable', true);
-  S.mapPath = r.body.map;
+  if (want !== S.mapPath) return;  // the user switched maps meanwhile; the next poll is for the new one
+  if (S.mapPath !== r.body.map) { S.mapPath = r.body.map; window.history.replaceState(null, '', '#' + S.mapPath); }
+  if (String(S.maps) !== String(r.body.maps)) { S.maps = r.body.maps; renderMapPick(); }
   let changed = false;
   for (const [path, hash] of Object.entries(r.body.files)) {
     if (S.docs[path]?.hash === hash) continue;
@@ -132,7 +139,7 @@ async function poll() {
 
 // ---------- view ----------
 async function refresh() {
-  const [svg, info] = await Promise.all([fetch('/api/render.svg').then(r => r.text()), api('/api/classes')]);
+  const [svg, info] = await Promise.all([fetch(`/api/render.svg?${q()}`).then(r => r.text()), api(`/api/classes?${q()}`)]);
   if (!info.ok) return status(info.body?.error || 'render failed', true);
   S.info = info.body;
   const { width: W, height: H } = S.info.map;
@@ -148,6 +155,56 @@ async function refresh() {
   if (!S.info.classes[S.stampClass]) S.stampClass = null;
   renderPanels();
   drawOverlay();
+}
+
+// ---------- maps (floors) ----------
+function renderMapPick() {
+  const sel = $('#map-pick');
+  sel.replaceChildren(...S.maps.map(m => new Option(m.replace(/\.map\.xml$/, ''), m)), new Option('New map…', ''));
+  sel.value = S.mapPath;
+  $('#export-png').href = `/api/export.png?${q()}`;
+  $('#export-vtt').href = `/api/export.dd2vtt?${q()}`;
+}
+
+// Open another map of the project; with targetId, select that element and centre the view on it.
+async function openMap(path, targetId) {
+  if (path !== S.mapPath) {
+    await queue;  // let pending edits of the old map finish
+    Object.assign(S, { mapPath: path, sel: null, selClass: null, draw: null, activeLayer: null });
+    if (decodeURIComponent(location.hash.slice(1)) !== path) location.hash = path;  // back button = previous floor
+    renderMapPick();
+    await poll();
+    if (S.mapPath !== path) return status(`${path} is not a map of this project`, true);
+    await refresh();
+    fitView();
+  }
+  if (!targetId) return;
+  const el = mapDoc().querySelector(`[id="${CSS.escape(targetId)}"]`);
+  if (!el) return status(`No element with id "${targetId}" in ${path}`, true);
+  if (!isLocked(el)) { S.sel = { idx: idxOf(el) }; renderInspector(); }
+  const [x, y] = linkAnchor(el), r = vp.getBoundingClientRect();
+  S.panX = r.width / 2 - x * BASE * S.zoom; S.panY = r.height / 2 - y * BASE * S.zoom;
+  applyView();
+}
+
+function followLink(el) {
+  const [file, id] = el.getAttribute('link').split('#');
+  if (!S.maps.includes(file)) return status(`Link target ${file} is not a map of this project`, true);
+  openMap(file, id);
+}
+
+// Where an element's link badge sits: the top end of a line (stairs are drawn bottom to top), else its middle.
+function linkAnchor(el) {
+  if (el.hasAttribute('points')) {
+    const pts = parsePts(el.getAttribute('points'));
+    if (el.tagName === 'line') return pts[pts.length - 1];
+    return [0, 1].map(i => pts.reduce((s, p) => s + p[i], 0) / pts.length);
+  }
+  if (el.tagName === 'door') {
+    const [[ax, ay]] = parsePts(el.getAttribute('from')), [[bx, by]] = parsePts(el.getAttribute('to'));
+    return [(ax + bx) / 2, (ay + by) / 2];
+  }
+  return [+el.getAttribute('x') || 0, +el.getAttribute('y') || 0];
 }
 
 // Zoom to z, keeping viewport point (mx, my) fixed; defaults to the viewport centre.
@@ -200,6 +257,12 @@ function drawOverlay(preview) {
     const g = svgEl('g', { stroke: '#fff', 'stroke-opacity': 0.18, 'stroke-width': px(1) }, ov);
     for (let x = 0; x <= W; x++) svgEl('line', { x1: x, y1: 0, x2: x, y2: H }, g);
     for (let y = 0; y <= H; y++) svgEl('line', { x1: 0, y1: y, x2: W, y2: y }, g);
+  }
+  for (const l of mapDoc()?.querySelectorAll('[link]') ?? []) {  // badge on everything that leads to another map
+    const [x, y] = linkAnchor(l), g = svgEl('g', { transform: `translate(${x},${y})`, 'pointer-events': 'none' }, ov);
+    svgEl('circle', { r: px(9), fill: '#000a', stroke: '#fc6', 'stroke-width': px(1.5) }, g);
+    svgEl('text', { 'font-size': px(12), fill: '#fc6', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g)
+      .textContent = '⇅';
   }
   const outline = { fill: 'none', stroke: '#4af', 'stroke-width': px(2) };
   const el = S.sel && elAt(S.sel.idx);
@@ -439,6 +502,10 @@ function renderInspector() {
     if (m) editEl(S.mapPath, loc, e => setAttrs(e, { [m[1]]: m[2] }));
     else status('Write it as name=value', true);
   });
+  if (el.hasAttribute('link')) {
+    const b = button(box, `Go to ${el.getAttribute('link')} →`, () => followLink(el));
+    b.title = 'Open the linked map (or double-click the element)';
+  }
   if (['room', 'line', 'obj'].includes(el.tagName)) button(box, 'Flip side (F)', flipSelected);
   if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
@@ -798,7 +865,11 @@ vp.addEventListener('pointerup', () => {
   }
 });
 
-vp.addEventListener('dblclick', () => { if (S.tool === 'line' || S.tool === 'area' || S.tool === 'room') finishDrawing(); });
+vp.addEventListener('dblclick', e => {
+  if (S.tool === 'line' || S.tool === 'area' || S.tool === 'room') return finishDrawing();
+  const el = S.sel && elAt(S.sel.idx);
+  if (S.tool === 'select' && el?.hasAttribute('link') && !e.target.closest?.('[data-handle]')) followLink(el);
+});
 vp.addEventListener('contextmenu', e => e.preventDefault());
 
 vp.addEventListener('wheel', e => {
@@ -883,7 +954,7 @@ $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 
 // import
 async function uploadAsset(file, params) {  // -> {id, file} or null (error shown)
-  const r = await api(`/api/asset?${new URLSearchParams({ ...params, filename: file.name })}`, { method: 'POST', body: file });
+  const r = await api(`/api/asset?${new URLSearchParams({ ...params, filename: file.name, map: S.mapPath })}`, { method: 'POST', body: file });
   if (!r.ok) { status(r.body?.error || 'import failed', true); return null; }
   status(`Imported ${file.name} as ${r.body.id}`);
   return r.body;
@@ -925,9 +996,22 @@ $('#imp-go').onclick = async () => {
   poll();
 };
 
+$('#map-pick').onchange = async e => {
+  if (e.target.value) return openMap(e.target.value);
+  e.target.value = S.mapPath;  // "New map…"
+  const name = prompt('Name of the new map (e.g. "Upper floor")');
+  if (!name) return;
+  const r = await api(`/api/map?${q()}&name=${encodeURIComponent(name)}`, { method: 'POST' });
+  if (!r.ok) return status(r.body?.error || 'could not create the map', true);
+  await poll();
+  openMap(r.body.map);
+};
+window.addEventListener('hashchange', () => openMap(decodeURIComponent(location.hash.slice(1))));
+
 // ---------- start ----------
 (async () => {
   setTool('select');
+  S.mapPath = decodeURIComponent(location.hash.slice(1)) || null;
   applyView();
   await poll();
   if (!S.info) await refresh();

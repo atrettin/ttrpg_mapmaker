@@ -18,7 +18,16 @@ ELEMENT_MANIPULATORS = {
     "room": ["move", "vertices"], "area": ["move", "vertices"], "line": ["move", "vertices"],
     "door": ["move", "segment_ends"], "label": ["move"],
 }
-OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc"}
+OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link"}
+# Template for a new map (`mapmaker new`, and New map… in the GUI).
+NEW_MAP = """<map version="1" name="{name}" width="{width:g}" height="{height:g}" ppc="{ppc}">
+  <include src="{include}"/>
+  <base>
+    <background color="#1b1b1b"/>
+  </base>
+  <layer id="objects" name="Objects"/>
+</map>
+"""
 
 
 # ---------- parsing with line numbers ----------
@@ -426,6 +435,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
             r.errors.append(f"material '{mt.id}': surface '{mt.surface}' must be a known 1d material")
 
     ids = {}
+    link_ids = {}  # target map path -> set of its element ids (None if unreadable)
 
     def claim(el):
         i = el.get("id")
@@ -433,6 +443,28 @@ def load(path: str | Path) -> tuple[Map, Report]:
             if i in ids:
                 ctx.err(el, f"duplicate id '{i}' (also used on line {ids[i]})")
             ids[i] = lines.get(el)
+        if el.get("link") is not None:
+            check_link(el)
+
+    def check_link(el):
+        """link="other.map.xml" or "other.map.xml#id": the file must be a map, the id must exist in it."""
+        raw = el.get("link")
+        file, _, tid = raw.partition("#")
+        if not file.endswith(".map.xml"):
+            return ctx.err(el, f"'link' must name a .map.xml file (optionally #id), got {raw!r}")
+        p = (path.parent / file).resolve()
+        if not p.is_file():
+            return ctx.err(el, f"link target not found: {file}")
+        if p not in link_ids:
+            try:
+                troot, _ = parse_xml(p.read_bytes())
+                link_ids[p] = {e.get("id") for e in troot.iter() if isinstance(e.tag, str) and e.get("id")}
+            except (OSError, ValueError):
+                link_ids[p] = None
+        if link_ids[p] is None:
+            ctx.err(el, f"link target {file} can't be read (fix it first)")
+        elif tid and tid not in link_ids[p]:
+            ctx.err(el, f"no element with id '{tid}' in {file}")
 
     def need_mat(el, attr, tile, optional=False):
         mid = el.get(attr)

@@ -25,8 +25,28 @@ def edit(path, old, new):
 
 
 def test_example_is_clean():
-    _, r = load(EX / "main.map.xml")
-    assert r.errors == [] and r.warnings == []
+    for name in ("main.map.xml", "booth.map.xml"):
+        _, r = load(EX / name)
+        assert r.errors == [] and r.warnings == [], name
+
+
+def test_link_errors(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, 'link="booth.map.xml#booth-stairs"', 'link="booth.map.xml#ghost"')
+    edit(mp, 'class="lamp" x="22.5"', 'class="lamp" link="nope.map.xml" x="22.5"')
+    edit(mp, 'text="Lobby"', 'text="Lobby" link="library.xml"')
+    _, r = load(mp)
+    msg = "\n".join(r.errors)
+    assert "no element with id 'ghost' in booth.map.xml" in msg
+    assert "link target not found: nope.map.xml" in msg and "unknown attribute" not in msg
+    assert "must name a .map.xml file" in msg
+
+
+def test_new_map_template_is_clean(tmp_path):
+    from mapmaker.cli import main
+    main(["new", str(tmp_path / "proj")])
+    _, r = load(tmp_path / "proj" / "main.map.xml")
+    assert r.errors == []
 
 
 def test_broken_ref_and_missing_desc(tmp_path):

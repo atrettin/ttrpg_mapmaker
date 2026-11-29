@@ -1,0 +1,18 @@
+<map version="1" name="Projection booth" width="12" height="9" ppc="100">
+  <include src="library.xml" />
+  <base locked="true">
+    <background color="#1b1b1b" />
+    <room id="booth" floor="tiles" wall="brick" points="1,1 11,1 11,8 1,8" desc="Projection booth above the lobby." />
+  </base>
+  <layer id="decor" name="Decor">
+    <line id="booth-stairs" material="stairs" points="2.5,6.5 8.5,6.5" width="1" link="main.map.xml#lobby-stairs" desc="Top of the stairs down to the lobby." />
+  </layer>
+  <layer id="furniture" name="Furniture">
+    <obj class="chair" x="4.5" y="2.5" rot="180" desc="The projectionist's chair." />
+    <obj class="chair" x="7.5" y="2.5" rot="180" />
+    <obj class="lamp" x="10.2" y="1.8" />
+  </layer>
+  <layer id="gm" name="GM notes" gm="true">
+    <label x="6" y="4.5" text="Projection booth" size="0.6" />
+  </layer>
+</map>

@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 import tempfile
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
+from xml.sax.saxutils import escape
 
 from . import assets
-from .model import canonical, classes_json, file_hash, load, write_atomic
+from .model import NEW_MAP, canonical, classes_json, file_hash, load, write_atomic
 
 WEB = Path(__file__).parent / "web"
 ALLOWED_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
@@ -26,18 +28,23 @@ class App:
     def rel(self, p: Path) -> str:
         return p.relative_to(self.root).as_posix()
 
-    def load(self):
-        return load(self.map)
+    def maps(self) -> list[Path]:
+        """Every map of the project (flat in its folder), so the GUI can switch between floors."""
+        return sorted({self.map, *self.root.glob("*.map.xml")})
 
-    def files(self) -> list[Path]:
-        m, _ = self.load()
-        return [self.map] + [p for p in m.includes if p.is_file()]
+    def map_for(self, rel: str | None) -> Path:
+        return next((p for p in self.maps() if self.rel(p) == rel), self.map)
+
+    def files(self, mp: Path) -> list[Path]:
+        m, _ = load(mp)
+        return [mp] + [p for p in m.includes if p.is_file()]
 
     def href(self, p: Path) -> str:
         return "/proj/" + quote(self.rel(p)) + f"?v={int(p.stat().st_mtime)}"
 
     def editable(self, rel: str) -> Path | None:
-        return next((p for p in self.files() if self.rel(p) == rel), None)
+        """Any project map or a file one of them includes (undo may write to a map that isn't open)."""
+        return next((p for mp in self.maps() for p in self.files(mp) if self.rel(p) == rel), None)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -80,6 +87,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         a = self.app
+        mp = a.map_for(q.get("map"))
         try:
             if url.path == "/":
                 return self._send((WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
@@ -88,31 +96,31 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/proj/"):
                 return self._static(a.root, unquote(url.path[6:]))
             if url.path == "/api/state":
-                return self._json({"map": a.rel(a.map), "name": a.map.stem,
-                                   "files": {a.rel(p): file_hash(p) for p in a.files()}})
+                return self._json({"map": a.rel(mp), "maps": [a.rel(p) for p in a.maps()],
+                                   "files": {a.rel(p): file_hash(p) for p in a.files(mp)}})
             if url.path == "/api/file":
                 p = a.editable(q.get("path", ""))
                 if not p:
                     return self._json({"error": "not an editable file"}, 404)
                 return self._json({"text": p.read_text(encoding="utf-8"), "hash": file_hash(p)})
             if url.path == "/api/render.svg":
-                m, _ = a.load()
+                m, _ = load(mp)
                 from .render import render_svg
                 return self._send(render_svg(m, a.href, editor=True), "image/svg+xml")
             if url.path == "/api/classes":
-                m, r = a.load()
+                m, r = load(mp)
                 return self._json({**classes_json(m, a.href), "errors": r.errors, "warnings": r.warnings,
                                    "map": {"width": m.width, "height": m.height, "ppc": m.ppc}})
             if url.path == "/api/export.png":
                 from .render import render_png
-                m, _ = a.load()
+                m, _ = load(mp)
                 return self._send(render_png(m), "image/png",
-                                  headers={"Content-Disposition": f'attachment; filename="{a.map.stem}.png"'})
+                                  headers={"Content-Disposition": f'attachment; filename="{mp.name.split(".")[0]}.png"'})
             if url.path == "/api/export.dd2vtt":
                 from .export import export_dd2vtt
-                m, _ = a.load()
+                m, _ = load(mp)
                 return self._send(export_dd2vtt(m), headers={
-                    "Content-Disposition": f'attachment; filename="{a.map.name.split(".")[0]}.dd2vtt"'})
+                    "Content-Disposition": f'attachment; filename="{mp.name.split(".")[0]}.dd2vtt"'})
             self._send("not found", "text/plain", 404)
         except Exception as e:  # report to the GUI instead of dropping the connection
             self._json({"error": f"{type(e).__name__}: {e}"}, 500)
@@ -152,10 +160,13 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         a = self.app
+        mp = a.map_for(q.get("map"))
+        if url.path == "/api/map":
+            return self._new_map(mp, q.get("name", ""))
         if url.path != "/api/asset":
             return self._send("not found", "text/plain", 404)
-        m, _ = a.load()
-        target = m.includes[0] if m.includes else a.map
+        m, _ = load(mp)
+        target = m.includes[0] if m.includes else mp
         suffix = Path(q.get("filename", "upload.png")).suffix or ".png"
         with tempfile.TemporaryDirectory() as td, a.lock:
             src = Path(td) / (Path(q.get("filename", "upload")).stem + suffix)
@@ -168,6 +179,22 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, OSError) as e:
                 return self._json({"error": str(e)}, 400)
         self._json({"id": new_id, "file": a.rel(target)})
+
+    def _new_map(self, src: Path, name: str):
+        """Create <slug>.map.xml with the size and library of the map the user is on."""
+        a = self.app
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        if not slug:
+            return self._json({"error": "give the map a name"}, 400)
+        p = a.root / f"{slug}.map.xml"
+        m, _ = load(src)
+        inc = m.includes[0].relative_to(a.root).as_posix() if m.includes else "library.xml"
+        with a.lock:
+            if p.exists():
+                return self._json({"error": f"{p.name} already exists"}, 409)
+            write_atomic(p, NEW_MAP.format(name=escape(name.strip(), {'"': "&quot;"}), width=m.width,
+                                           height=m.height, ppc=m.ppc, include=inc))
+        self._json({"map": a.rel(p)})
 
 
 def serve(map_path: Path, port: int = 8765, open_browser: bool = True):
