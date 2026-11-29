@@ -348,10 +348,10 @@ function renderPanels() {
       if (S.wallMat === id) li.classList.add('active');
       b('Wall', 'Use as wall for new rooms and the selected room', () => pickMaterial('wall', id));
       b('Line', 'Draw a line with this material', () => { S.lineMat = id; setTool('line'); });
-      b('Surface', 'Use as surface of the selected room (inner wall face) or area (edge strip)', () => {
+      b('Surface', 'Use as surface of the selected room (inner wall face), area (edge strip) or line (its sides)', () => {
         const el = S.sel && elAt(S.sel.idx);
-        if (['room', 'area'].includes(el?.tagName)) editSel(e => setAttrs(e, { surface: id }));
-        else status('Select a room or area first.', true);
+        if (['room', 'area', 'line'].includes(el?.tagName)) editSel(e => setAttrs(e, { surface: id }));
+        else status('Select a room, area or line first.', true);
       });
     }
     mats.appendChild(li);

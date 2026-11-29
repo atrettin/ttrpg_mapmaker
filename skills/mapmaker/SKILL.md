@@ -47,6 +47,7 @@ project/
     <obj class="chair" x="6.5" y="6.5" rot="180"/>
     <area material="rug" points="24,8 28,8 28,12 24,12" surface="tassel" edges="1,3"/>  <!-- 2D-tiled polygon; optional edge strip -->
     <line material="curtain" points="5,2.8 17,2.8" flip="true"/>   <!-- 1D-tiled polyline -->
+    <line material="stairs" points="11,5.5 11,15.5" width="2" surface="aislelight"/>  <!-- path/stairs; optional side strips -->
     <label x="26" y="12" text="Lobby" size="0.6"/>
   </layer>
   <layer id="gm" name="GM notes" gm="true"> … </layer>             <!-- GM-only content (labels, secrets) -->
@@ -82,6 +83,10 @@ Library definitions:
 - **Doors** must lie exactly on a room edge. They cut that wall (in every room that has the edge). `opening` = gap only.
 - **Lines**: the front of the 1D image faces the left of the direction of travel (first point → last). `flip="true"`
   turns it to the other side. Example: a line drawn left-to-right faces up; add flip to face down.
+- **Paths and stairs are lines**: a 1d material whose image is the cross-section (x = along the path, one tile = one
+  step or stretch of path). The texture runs on through bends, which are mitred. `width` overrides the material's
+  thickness (the image is stretched across). `surface` puts a strip inside the band along its sides (railings, edge
+  lights, verges); `edges="0"` = left side only, `"1"` = right side only (of travel). Draw stairs from bottom to top.
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.

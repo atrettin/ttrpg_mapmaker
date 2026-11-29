@@ -6,6 +6,8 @@
     <material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" surface="plaster" desc="Brick wall body; plaster on the inside face." />
     <material id="plaster" src="assets/plaster.png" tile="1d" thickness="0.05" desc="Cream plaster, a wall surface." />
     <material id="tassel" src="assets/tassel.png" tile="1d" thickness="0.25" size="1" desc="Gold rug fringe; the top edge attaches to the rug." />
+    <material id="stairs" src="assets/stairs.png" tile="1d" thickness="2" size="0.5" desc="Carpeted steps with brass nosing, for a line along the stairway (first point at the bottom); one tile is one step; set width= to make it narrower or wider." />
+    <material id="aislelight" src="assets/aislelight.png" tile="1d" thickness="0.1" size="0.5" desc="LED step lights along the side of an aisle; use as a stair line's surface." />
     <material id="curtain" src="assets/curtain.png" tile="1d" thickness="0.25" desc="Red velvet stage curtain; the gold rail is the front." />
   </materials>
   <classes>

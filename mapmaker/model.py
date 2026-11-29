@@ -151,6 +151,9 @@ class Line:
     material: str
     points: list[tuple[float, float]]
     flip: bool
+    width: float | None = None  # band width; None = the material's thickness (the image is stretched across)
+    surface: str | None = None  # 1d material along the band's sides, inside the band
+    edges: set[int] | None = None  # 0 = left side, 1 = right side (of travel); None = both
 
 
 @dataclass
@@ -444,17 +447,19 @@ def load(path: str | Path) -> tuple[Map, Report]:
             ctx.err(el, f"material '{mid}' is {mat.tile}, but {attr} needs a {tile} material")
         return mid
 
-    def edges(el):
+    def edges(el, sides=False):
         raw = el.get("edges")
         if raw is None:
             return None
-        n = len(el.get("points", "").split())
+        n = 2 if sides else len(el.get("points", "").split())
         try:
             out = {int(v) for v in raw.replace(",", " ").split()}
         except ValueError:
             out = None
         if out is None or any(not 0 <= i < n for i in out):
-            ctx.err(el, f"'edges' must list edge numbers 0..{n - 1} (edge i runs from point i to i+1), got {raw!r}")
+            what = "0 (left side) and/or 1 (right side)" if sides else \
+                f"edge numbers 0..{n - 1} (edge i runs from point i to i+1)"
+            ctx.err(el, f"'edges' must list {what}, got {raw!r}")
             return None
         return out
 
@@ -497,7 +502,12 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3),
                                           surface(c) or None, edges(c)))
                 elif c.tag == "line":
-                    lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c), ctx.bool(c, "flip")))
+                    width = ctx.num(c, "width", 0.0) or None
+                    if width is not None and width < 0:
+                        ctx.err(c, f"'width' must be positive, got {c.get('width')!r}")
+                        width = None
+                    lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c, minimum=2),
+                                          ctx.bool(c, "flip"), width, surface(c) or None, edges(c, sides=True)))
                 elif c.tag == "obj":
                     cid = c.get("class")
                     k = m.classes.get(cid)

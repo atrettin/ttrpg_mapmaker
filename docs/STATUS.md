@@ -16,6 +16,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   desc, or delete it. Instances get a variant picker.
 - Walls as core + surface: mitred corners, each room's own face on shared walls, `surface`/`edges` per room, edge
   surfaces on `<area>` (rug fringe), mitred `<line>` joints, Surface button in the Materials panel.
+- Paths and stairs as lines: `width` on `<line>`, the texture continues through bends, side `surface`/`edges`
+  (railings, step lights). The cinema has tiered rows with three lit stair aisles.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -27,7 +29,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Room holes / pillars.**
 - **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
   `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
-- **Curves** (caves). Free (Alt) vertices cover this for now.
+- **Curves** (caves, round path bends, `smooth="true"` on lines). Free (Alt) vertices cover this for now.
+- **Per-vertex line widths** (paths that narrow), and a `<stairs>` element with up/down direction.
 - **Hex grid.**
 - **Multi-level linking**: stairs between maps (each floor is already its own map file).
 
@@ -60,6 +63,8 @@ Simplifications that work for now; revisit if they cause trouble.
 - A shared wall's core is drawn once per room (invisible, but the dd2vtt export also lists it twice).
 - A T-junction (a room corner touching another room's wall) isn't joined: the corner's mitre just sits on top of the
   other wall's core, which looks right as long as both walls have the same thickness.
+- A line's `width` stretches its image across instead of tiling it, so a very wide path distorts its texture.
+- Line side surfaces cover the whole length; to rail only part of a path, split it into two lines.
 - The server uses one global lock; fine for a single local user ([server.py](../mapmaker/server.py)).
 - Wheel zoom caps each event's delta, because a macOS pinch and Ctrl+wheel are the same event. A very fast pinch is
   capped a little too ([app.js](../mapmaker/web/app.js)).

@@ -120,18 +120,24 @@ def _pts(pts) -> str:
     return " ".join(f"{_f(x)},{_f(y)}" for x, y in pts)
 
 
-def _band(a, b, y0, y1, start, end, fill, idx_attr=""):
+def _band(a, b, y0, y1, start, end, fill, idx_attr="", offset=0.0, th=None):
     """A 1D-tiled quad along a->b covering local y in [y0, y1] (y = right of travel), pattern starting at a.
 
     start/end are (x at y0, x at y1), relative to a and to b: (0, 0) is a square end, (k*y0, k*y1) a mitre.
     The quad is drawn centred on its own y range, so a material's pattern (centred, height = thickness) fits it.
+    `offset` shifts the pattern back along the edge (to continue it from earlier segments); `th` is the pattern's
+    height when it differs from y1 - y0, and the image is then stretched across the band.
     """
     length = math.hypot(b[0] - a[0], b[1] - a[1])
     ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
     c = (y0 + y1) / 2
-    pts = [(start[0], y0 - c), (length + end[0], y0 - c), (length + end[1], y1 - c), (start[1], y1 - c)]
+    sy = (y1 - y0) / th if th else 1.0
+    pts = [(offset + x, (y - c) / sy) for x, y in
+           ((start[0], y0), (length + end[0], y0), (length + end[1], y1), (start[1], y1))]
+    stretch = f" scale(1,{_f(sy)})" if abs(sy - 1) > EPS else ""
+    shift = f" translate({_f(-offset)},0)" if offset else ""
     return (f'<polygon{idx_attr} points="{_pts(pts)}" fill="{fill}" '
-            f'transform="translate({_f(a[0])},{_f(a[1])}) rotate({_f(ang)}) translate(0,{_f(c)})"/>')
+            f'transform="translate({_f(a[0])},{_f(a[1])}) rotate({_f(ang)}) translate(0,{_f(c)}){stretch}{shift}"/>')
 
 
 def _edge_surfaces(pts, edges, y0, y1, yref, fill, idx_attr, pieces=None):
@@ -155,6 +161,27 @@ def _edge_surfaces(pts, edges, y0, y1, yref, fill, idx_attr, pieces=None):
         for a, b, va, vb in parts:
             out.append(_band(a, b, y0, y1, sa if va else (0, 0), sb if vb else (0, 0), fill, idx_attr))
     return out
+
+
+def _line_bands(m: Map, ln: Line, fill, idx_attr):
+    """A line's band (mitred joints, square ends, the pattern running on through the joints), then its side
+    surfaces: inside the band along its left (edge 0) and right (edge 1) side, the image's top edge facing in."""
+    mat = m.materials[ln.material]
+    w = ln.width or mat.thickness
+    smat = m.materials.get(ln.surface) if ln.surface else None
+    strips = [(-w / 2, -w / 2 + smat.thickness, True), (w / 2 - smat.thickness, w / 2, False)] if smat and smat.src else []
+    strips = [s for i, s in enumerate(strips) if ln.edges is None or i in ln.edges]
+    mit = mitres(ln.points, False)
+    out, sfx, run = [], [], 0.0
+    for i, (a, b) in enumerate(zip(ln.points, ln.points[1:])):
+        ka, kb = mit[i][1], mit[i + 1][0]
+        out.append(_band(a, b, -w / 2, w / 2, (-ka * w / 2, ka * w / 2), (-kb * w / 2, kb * w / 2),
+                         fill(ln.material, ln.flip), idx_attr, run, mat.thickness))
+        for y0, y1, flipped in strips:
+            sfx.append(_band(a, b, y0, y1, (ka * y0, ka * y1), (kb * y0, kb * y1), fill(ln.surface, flipped),
+                             idx_attr, run))
+        run += math.hypot(b[0] - a[0], b[1] - a[1])
+    return out + sfx
 
 
 def variant_for(o: Obj, n: int) -> int:
@@ -259,12 +286,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False) -> str:
             elif isinstance(it, Line):
                 mat = m.materials.get(it.material)
                 if mat and mat.src:
-                    y0, y1 = -mat.thickness / 2, mat.thickness / 2
-                    mit = mitres(it.points, False)
-                    for i, (a, b) in enumerate(zip(it.points, it.points[1:])):
-                        ka, kb = mit[i][1], mit[i + 1][0]
-                        out.append(_band(a, b, y0, y1, (ka * y0, ka * y1), (kb * y0, kb * y1),
-                                         fill(it.material, it.flip), di(it.idx)))
+                    out += _line_bands(m, it, fill, di(it.idx))
             elif isinstance(it, Obj):
                 out.append(_obj(m, it, href, di))
             elif isinstance(it, Label):

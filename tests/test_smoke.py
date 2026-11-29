@@ -83,7 +83,7 @@ def svg(path):
 
 
 def surfaces(text, mat, idx):
-    return re.findall(rf'<polygon data-idx="{idx}" [^>]*fill="url\(#m-{mat}(?:-f)?\)"', text)
+    return re.findall(rf'<polygon data-idx="{idx}" [^>]*fill="url\(#m-{mat}(?:-f)?\)"[^>]*>', text)
 
 
 def test_wall_surface_default_override_and_edges(tmp_path):
@@ -108,6 +108,28 @@ def test_area_edge_surface(tmp_path):
     text, m, r = svg(mp)
     rug = m.layers[0].items[0]
     assert r.errors == [] and len(surfaces(text, "curtain", rug.idx)) == 2
+
+
+def test_line_width_continuity_and_sides(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, 'points="5,2.8 17,2.8" flip="true"',
+         'points="1,1 5,1 5,4" width="0.125" surface="plaster" edges="0" flip="true"')
+    text, m, r = svg(mp)
+    ln = m.layers[0].items[1]
+    assert r.errors == [] and ln.width == 0.125
+    bands = surfaces(text, "curtain", ln.idx)
+    assert len(bands) == 2 and all("scale(1,0.5)" in b for b in bands)  # curtain is 0.25 thick
+    assert "translate(-4,0)" in bands[1]  # the second segment continues the pattern after 4 cells
+    left = surfaces(text, "plaster", ln.idx)
+    assert len(left) == 2 and all("m-plaster-f" in b for b in left)  # left side only, top edge facing in
+
+
+def test_line_errors(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, 'points="5,2.8 17,2.8"', 'points="5,2.8 17,2.8" width="-1" edges="2"')
+    _, r = load(mp)
+    msg = "\n".join(r.errors)
+    assert "'width' must be positive" in msg and "0 (left side)" in msg
 
 
 def test_surface_errors(tmp_path):
