@@ -21,7 +21,7 @@ mapmaker asset add chair.png --kind sprite --desc "Wooden chair, front faces +y 
 ```
 Try the example: `mapmaker serve examples/cinema/main.map.xml`.
 
-**GUI keys:** V select · W room · D door · A area · L line · S stamp · R rotate 90° (Shift: −90°) · F flip · C smooth (also while drawing) ·
+**GUI keys:** V select · W room · H hole (pillar/abyss in a room) · D door · A area · L line · S stamp · R rotate 90° (Shift: −90°) · F flip · C smooth (also while drawing) ·
 Cmd/Ctrl+D duplicate · arrows nudge (Alt: 0.1) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·
 G grid · Light toggles lights and shadows (maps with `ambient` < 1) · 0 fit view · Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
 pinch or Ctrl/Cmd+wheel to zoom.

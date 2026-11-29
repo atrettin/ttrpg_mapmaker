@@ -16,7 +16,7 @@ BASES = {"object": {"extends": None, "params": [], "manipulators": ["move", "rot
 FUTURE_BASES = {"scalable", "polygon"}  # reserved names: "not supported yet" instead of "unknown"
 # Manipulators for non-class elements, served to the GUI alongside the classes.
 ELEMENT_MANIPULATORS = {
-    "room": ["move", "vertices"], "area": ["move", "vertices"], "line": ["move", "vertices"],
+    "room": ["move", "vertices"], "hole": ["move", "vertices"], "area": ["move", "vertices"], "line": ["move", "vertices"],
     "door": ["move", "segment_ends"], "label": ["move"],
 }
 OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link"}
@@ -136,6 +136,21 @@ class Room:
     surface: str | None = None  # None = the wall material's default, "" = none
     edges: set[int] | None = None  # edges that get the surface (edge i: point i -> i+1); None = all
     smooth: bool = False  # a Catmull-Rom curve through the points (render.shape)
+    holes: list[Hole] = field(default_factory=list)
+
+
+@dataclass
+class Hole:
+    """A pillar (walled) or abyss (wall="") cut out of its room's floor. Duck-types as a Room for wall drawing."""
+    idx: int
+    id: str
+    wall: str | None  # the room's wall unless set; "" = no wall (abyss)
+    points: list[tuple[float, float]]
+    desc: str
+    surface: str | None = None
+    edges: set[int] | None = None
+    smooth: bool = False
+    flip: bool = True  # walls face out of the hole, into the room
 
 
 @dataclass
@@ -526,10 +541,28 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 elif c.tag == "room":
                     if "merge" in c.attrib:
                         ctx.err(c, "merge=... is not supported yet")
-                    m.rooms.append(Room(idx[c], c.get("id", ""), need_mat(c, "floor", "2d", True),
-                                        need_mat(c, "wall", "1d", True), ctx.points(c, minimum=3),
-                                        ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c),
-                                        ctx.bool(c, "smooth")))
+                    room = Room(idx[c], c.get("id", ""), need_mat(c, "floor", "2d", True),
+                                need_mat(c, "wall", "1d", True), ctx.points(c, minimum=3),
+                                ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c), ctx.bool(c, "smooth"))
+                    m.rooms.append(room)
+                    for h in c:
+                        if not isinstance(h.tag, str):
+                            continue
+                        if h.tag != "hole":
+                            ctx.warn(h, "unknown element, ignored")
+                            continue
+                        claim(h)
+                        own_wall = h.get("wall") is not None
+                        hole = Hole(idx[h], h.get("id", ""),
+                                    (need_mat(h, "wall", "1d") if h.get("wall") else "") if own_wall else room.wall,
+                                    ctx.points(h, minimum=3), h.get("desc", ""),
+                                    # an inherited wall keeps the room's surface override too
+                                    surface(h) if "surface" in h.attrib else None if own_wall else room.surface,
+                                    edges(h), ctx.bool(h, "smooth"))
+                        # shortcut: tests the raw room polygon, not its smooth curve; upgrade if curved caves misfire
+                        if room.points and not all(_inside(p, room.points) for p in hole.points):
+                            ctx.err(h, "every hole vertex must lie inside its room")
+                        room.holes.append(hole)
                 elif c.tag == "door":
                     kind = c.get("kind", "door")
                     if kind not in ("door", "opening"):
@@ -587,7 +620,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
         else:
             ctx.warn(el, "unknown element, ignored")
     for c, d in zip(door_els, m.doors):
-        if any(rm.smooth and _on_edge(d, rm.points) for rm in m.rooms):
+        if any(rm.smooth and _on_edge(d, rm.points) for rm in m.rooms + [h for r in m.rooms for h in r.holes]):
             ctx.err(c, "doors on smooth rooms are not supported yet")
     return m, r
 
@@ -600,6 +633,17 @@ def _on_edge(d: Door, pts) -> bool:
         t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ln if ln else -1
         return ln and abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / ln < 1e-3 and -1e-3 <= t <= ln + 1e-3
     return any(on(d.a, a, b) and on(d.b, a, b) for a, b in zip(pts, pts[1:] + pts[:1]))
+
+
+def _inside(p, pts) -> bool:
+    """p lies inside the polygon or on its outline (ray casting)."""
+    if _on_edge(Door(0, "", p, p, ""), pts):
+        return True
+    x, y, ins = p[0], p[1], False
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            ins = not ins
+    return ins
 
 
 def room_surface(m: Map, room: Room) -> str | None:

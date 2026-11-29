@@ -416,8 +416,8 @@ function renderPanels() {
       b('Line', 'Draw a line with this material', () => { S.lineMat = id; setTool('line'); });
       b('Surface', 'Use as surface of the selected room (inner wall face), area (edge strip) or line (its sides)', () => {
         const el = S.sel && elAt(S.sel.idx);
-        if (['room', 'area', 'line'].includes(el?.tagName)) editSel(e => setAttrs(e, { surface: id }));
-        else status('Select a room, area or line first.', true);
+        if (['room', 'hole', 'area', 'line'].includes(el?.tagName)) editSel(e => setAttrs(e, { surface: id }));
+        else status('Select a room, hole, area or line first.', true);
       });
     }
     mats.appendChild(li);
@@ -489,9 +489,10 @@ function renderInspector() {
   box.appendChild(h);
   const loc = locator(el);
   for (const a of el.getAttributeNames()) {
-    if (a in EMPTY_MEANS_NONE) {
+    const none = EMPTY_MEANS_NONE[a] ?? (el.tagName === 'hole' && a === 'wall' && "room's wall");  // wall="" = abyss
+    if (none) {
       const l = field(box, `${a} (empty = none)`, el.getAttribute(a), v => editEl(S.mapPath, loc, e => e.setAttribute(a, v)));
-      const x = button(l.firstChild, `× ${EMPTY_MEANS_NONE[a]}`, ev => {
+      const x = button(l.firstChild, `× ${none}`, ev => {
         ev.preventDefault(); editEl(S.mapPath, loc, e => setAttrs(e, { [a]: null }));
       });
       x.className = 'inline'; x.title = `Remove ${a}`;
@@ -502,7 +503,7 @@ function renderInspector() {
   if (!el.hasAttribute('desc')) field(box, 'desc (optional)', '', v => editEl(S.mapPath, loc, e => setAttrs(e, { desc: v })), true);
   field(box, 'add attribute (name=value)', '', v => {
     const m = v.match(/^\s*([A-Za-z_][\w.-]*)\s*=\s*(.*)$/);
-    if (m) editEl(S.mapPath, loc, e => setAttrs(e, { [m[1]]: m[2] }));
+    if (m) editEl(S.mapPath, loc, e => e.setAttribute(m[1], m[2]));  // name= sets it empty (wall="" on a hole)
     else status('Write it as name=value', true);
   });
   if (el.hasAttribute('link')) {
@@ -510,7 +511,7 @@ function renderInspector() {
     b.title = 'Open the linked map (or double-click the element)';
   }
   if (['room', 'line', 'obj'].includes(el.tagName)) button(box, 'Flip side (F)', flipSelected);
-  if (['room', 'area', 'line'].includes(el.tagName)) {
+  if (['room', 'hole', 'area', 'line'].includes(el.tagName)) {
     button(box, 'Smooth (C)', smoothSelected).classList.toggle('active', el.getAttribute('smooth') === 'true');
   }
   if (el.tagName === 'obj') {
@@ -671,6 +672,7 @@ function setTool(t) {
   const hints = {
     select: 'Click to select, drag to move. Drag empty space to pan; Ctrl/Cmd+wheel or pinch to zoom.',
     room: 'Drag for a rectangle, or click vertices and click the first one (or press Enter) to close. Alt = off-grid.',
+    hole: 'Draw a pillar or abyss inside a room, like a room. wall="" on it removes its wall.',
     door: 'Click on a wall to place a door; drag its ends to resize.',
     area: `Click vertices of an area (${S.areaMat || 'pick a 2D material'}); Enter or click the first vertex to close.`,
     line: `Click points of a line (${S.lineMat || 'pick a 1D material'}); Enter or double-click to finish.`,
@@ -738,8 +740,39 @@ function finishDrawing() {
       baseOf(doc).appendChild(el);
       return el;
     });
+  } else if (d.kind === 'hole') {
+    // the topmost room containing the first point; shortcut: tests the raw polygon, not a smooth room's curve
+    const room = [...mapDoc().querySelectorAll('base > room')].reverse()
+      .find(r => insidePoly(pts[0], parsePts(r.getAttribute('points'))));
+    if (!room) { status('Start a hole inside a room.', true); return drawOverlay(); }
+    editEl(S.mapPath, locator(room), (r, doc) => {
+      const el = doc.createElement('hole');
+      setAttrs(el, { points: fmtPts(pts), smooth });
+      r.appendChild(el);
+      return el;
+    });
   } else if (d.kind === 'area') addElement('area', { material: S.areaMat, points: fmtPts(pts), smooth });
   else addElement('line', { material: S.lineMat, points: fmtPts(pts), smooth });
+}
+
+function insidePoly([x, y], pts) {  // ray casting
+  let ins = false;
+  pts.forEach(([x1, y1], i) => {
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    if ((y1 > y) !== (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1)) ins = !ins;
+  });
+  return ins;
+}
+
+// Apply a move's new attributes; a room takes its holes along (they shift by the same amount).
+function setMoved(el, attrs) {
+  const before = parsePts(el.getAttribute('points'))[0];
+  setAttrs(el, attrs);
+  if (el.tagName !== 'room') return;
+  const [x, y] = parsePts(el.getAttribute('points'))[0];
+  for (const h of el.getElementsByTagName('hole')) {
+    setAttrs(h, { points: fmtPts(parsePts(h.getAttribute('points')).map(([hx, hy]) => [hx + x - before[0], hy + y - before[1]])) });
+  }
 }
 
 function placeDoor(p) {
@@ -808,7 +841,7 @@ vp.addEventListener('pointerdown', e => {
       drawOverlay();
       S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: S.panX, py: S.panY };
     }
-  } else if (['room', 'area', 'line'].includes(S.tool)) {
+  } else if (['room', 'hole', 'area', 'line'].includes(S.tool)) {
     if (S.tool === 'area' && !S.areaMat) return status('Pick a 2D material and press its "Area" button first.', true);
     if (S.tool === 'line' && !S.lineMat) return status('Pick a 1D material and press its "Line" button first.', true);
     const q = snapPt(p, e.altKey);
@@ -816,7 +849,7 @@ vp.addEventListener('pointerdown', e => {
     const first = S.draw.pts[0], last = S.draw.pts[S.draw.pts.length - 1];
     if (first && S.tool !== 'line' && Math.hypot(q[0] - first[0], q[1] - first[1]) < 0.3) return finishDrawing();
     if (last && Math.hypot(q[0] - last[0], q[1] - last[1]) < 0.01) return S.tool === 'line' ? finishDrawing() : undefined;
-    if (S.tool === 'room' && !S.draw.pts.length) S.drag = { kind: 'rect', start: q };
+    if (['room', 'hole'].includes(S.tool) && !S.draw.pts.length) S.drag = { kind: 'rect', start: q };
     S.draw.pts.push(q);
     drawOverlay();
   } else if (S.tool === 'door') placeDoor(p);
@@ -870,13 +903,13 @@ vp.addEventListener('pointerup', () => {
       finishDrawing();
     }
   } else if (d.kind === 'handle') {
-    if (d.moved && d.attrs) editSel(el => setAttrs(el, d.attrs));
+    if (d.moved && d.attrs) editSel(el => (d.name === 'move' ? setMoved : setAttrs)(el, d.attrs));
     else drawOverlay();
   }
 });
 
 vp.addEventListener('dblclick', e => {
-  if (S.tool === 'line' || S.tool === 'area' || S.tool === 'room') return finishDrawing();
+  if (['line', 'area', 'room', 'hole'].includes(S.tool)) return finishDrawing();
   const el = S.sel && elAt(S.sel.idx);
   if (S.tool === 'select' && el?.hasAttribute('link') && !e.target.closest?.('[data-handle]')) followLink(el);
 });
@@ -905,16 +938,16 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     return editSel((x, doc) => {
       const c = x.cloneNode(true);
-      c.removeAttribute('id');
+      for (const e of [c, ...c.getElementsByTagName('*')]) e.removeAttribute('id');  // a room's holes too
       x.after(c);
-      setAttrs(c, manipulators.move.drag(c, { free: false }, 'body', { x: 1, y: 1 }, { x: 0, y: 0 }));
+      setMoved(c, manipulators.move.drag(c, { free: false }, 'body', { x: 1, y: 1 }, { x: 0, y: 0 }));
       return c;
     });
   }
   if (mod) return;
   if (k === 'escape') { S.draw = null; S.sel = S.selClass = null; renderInspector(); return drawOverlay(); }
   if (k === 'enter') return finishDrawing();
-  const tools = { v: 'select', w: 'room', d: 'door', a: 'area', l: 'line', s: 'stamp' };
+  const tools = { v: 'select', w: 'room', h: 'hole', d: 'door', a: 'area', l: 'line', s: 'stamp' };
   if (tools[k]) return setTool(tools[k]);
   if (k === 'g') { S.grid = !S.grid; return drawOverlay(); }
   if (k === '0') return fitView();
@@ -924,12 +957,12 @@ document.addEventListener('keydown', e => {
     if (el?.tagName === 'obj') return editSel(x => setAttrs(x, { rot: fmt(((+x.getAttribute('rot') || 0) + step + 360) % 360) }));
   }
   if (k === 'f' && el) return flipSelected();
-  if (k === 'c' && ['room', 'area', 'line'].includes(S.tool)) {  // also before the first click
+  if (k === 'c' && ['room', 'hole', 'area', 'line'].includes(S.tool)) {  // also before the first click
     S.draw ||= { kind: S.tool, pts: [] };
     S.draw.smooth = !S.draw.smooth;
     return drawOverlay();
   }
-  if (k === 'c' && ['room', 'area', 'line'].includes(el?.tagName)) return smoothSelected();
+  if (k === 'c' && ['room', 'hole', 'area', 'line'].includes(el?.tagName)) return smoothSelected();
   if ((k === 'delete' || k === 'backspace') && el && el !== el.ownerDocument.documentElement) {
     e.preventDefault();
     return editSel(x => { x.remove(); S.sel = null; return true; });
@@ -938,7 +971,7 @@ document.addEventListener('keydown', e => {
   if (arrows[k] && el && manipulatorsFor(el, S.info).includes('move')) {
     e.preventDefault();
     const s = e.altKey ? 0.1 : 1, [dx, dy] = arrows[k];
-    return editSel(x => setAttrs(x, manipulators.move.drag(x, { free: true }, 'body', { x: dx * s, y: dy * s }, { x: 0, y: 0 })));
+    return editSel(x => setMoved(x, manipulators.move.drag(x, { free: true }, 'body', { x: dx * s, y: dy * s }, { x: 0, y: 0 })));
   }
 });
 

@@ -41,6 +41,10 @@ project/
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
     <background color="#1b1b1b"/>                                    <!-- or material="<2d material>" -->
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
+    <room id="cave" floor="stone" wall="rock" smooth="true" points="...">
+      <hole points="4,4 5,4 5,5 4,5" desc="Pillar"/>                 <!-- cut out of the floor, walled like the room -->
+      <hole wall="" surface="cliff" smooth="true" points="..."/>     <!-- wall="": an abyss, the background shows -->
+    </room>
     <door kind="door" from="21,8" to="21,10"/>                       <!-- kind: door | opening -->
   </base>
   <layer id="furniture" name="Furniture" visible="true" locked="false">   <!-- drawn in document order -->
@@ -87,6 +91,11 @@ Library definitions:
   lies beneath (mud on grass, sand on stone) over about that width, centred on the outline. 0 or missing = hard
   edge. The area's edge `surface` is not blended. An area narrower than about 2× its blend never reaches full
   opacity.
+- **Holes**: a `<hole points=…>` inside a `<room>` cuts its polygon out of the floor. By default it gets the room's
+  wall (and the room's `surface` override), facing out of the hole into the room: a pillar. `wall="<1d>"` picks
+  another wall; `wall=""` means none, an abyss where the background shows through; its `surface` is then a rim strip
+  on the floor around it (the image's top edge facing the hole). `smooth`, `edges`, `id`, `link` and `desc` work as on
+  rooms. `check` requires every hole vertex inside the room's (unsmoothed) polygon. Pillar walls block sight in dd2vtt.
 - **Doors** must lie exactly on a room edge. They cut that wall (in every room that has the edge). `opening` = gap only.
 - **Lines**: the front of the 1D image faces the left of the direction of travel (first point → last). `flip="true"`
   turns it to the other side. Example: a line drawn left-to-right faces up; add flip to face down.

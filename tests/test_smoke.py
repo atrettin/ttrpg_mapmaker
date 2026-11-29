@@ -265,3 +265,26 @@ def test_lighting_only_when_ambient_below_one(tmp_path):
     assert any("ambient" in e for e in load(mp)[1].errors)
     edit(mp.parent / "library.xml", 'radius="4"', 'radius="nan"')
     assert any("radius" in e for e in load(mp)[1].errors)
+
+
+def test_room_holes(tmp_path):
+    mp = copy_example(tmp_path)
+    base_walls = len(to_dd2vtt(load(mp)[0])["line_of_sight"])
+    edit(mp, 'desc="Main screening hall." />', 'desc="Main screening hall."><hole id="pillar" points="3,3 4,3 4,4 3,4"/>'
+         '<hole wall="" surface="curtain" smooth="true" points="6,6 8,6 8,8"/></room>')
+    text, m, r = svg(mp)
+    hall = m.rooms[0]
+    pillar, abyss = hall.holes
+    assert r.errors == [] and pillar.wall == "brick" and abyss.wall == ""
+    floor = re.search(rf'<path data-idx="{hall.idx}" d="([^"]*)" fill-rule="evenodd"', text).group(1)
+    assert floor.count("M") == 3  # outer ring + both holes
+    segs = [s for s in wall_segments(m) if s[0] is pillar]
+    assert len(segs) == 4 and not any(s[0] is abyss for s in wall_segments(m))
+    # the pillar's walls face out of it: a clockwise hole is flipped, like a room with flip="true"
+    assert all(s[5] is False for s in segs) and len(surfaces(text, "plaster", pillar.idx)) == 4
+    assert surfaces(text, "curtain", abyss.idx)  # the abyss rim
+    assert f'<polygon data-idx="{abyss.idx}"' in text  # clickable without a wall
+    assert len(to_dd2vtt(m)["line_of_sight"]) == base_walls + 4
+    edit(mp, 'points="6,6 8,6 8,8"', 'points="6,6 8,6 30,8"')
+    _, r = load(mp)
+    assert any("every hole vertex must lie inside its room" in e for e in r.errors)

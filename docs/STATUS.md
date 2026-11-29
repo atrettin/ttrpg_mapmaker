@@ -29,6 +29,9 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
   `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Labels are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
+- Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
+  pillar, in the dd2vtt walls too); `wall=""` makes an abyss whose `surface` is a rim. Hole tool (H) in the GUI;
+  moving a room moves its holes.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -37,7 +40,6 @@ with "not supported yet", so turning them on later doesn't change existing files
 ### Schema and model
 - **Room merging** (*reserved*: `merge="<group>"` on `<room>`): walls only on the union outline of a group.
   Needs polygon booleans.
-- **Room holes / pillars.**
 - **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
   `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
 - **Per-vertex line widths** (paths that narrow), and a `<stairs>` element with up/down direction.
@@ -74,6 +76,8 @@ Simplifications that work for now; revisit if they cause trouble.
 - A line's `width` stretches its image across instead of tiling it, so a very wide path distorts its texture.
 - Line side surfaces cover the whole length; to rail only part of a path, split it into two lines.
 - Doors on smooth rooms are not supported yet (`check` rejects them): the wall follows the curve, not the edge.
+- `check` tests hole vertices against the room's raw polygon, not its smooth curve, and doesn't detect holes that
+  overlap each other or cross the room's outline between vertices ([model.py](../mapmaker/model.py)).
 - Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
   ([render.py](../mapmaker/render.py)).
 - Maps must sit directly in the project folder (no subfolders) for the switcher and links to find them.

@@ -119,15 +119,21 @@ def mitres(pts, closed):
     return out
 
 
+def walled(m: Map):
+    """Rooms, then the holes that have a wall (pillars): everything that gets walls."""
+    return m.rooms + [h for r in m.rooms for h in r.holes if h.wall != ""]
+
+
 def wall_segments(m: Map):
     """Yield (room, start, end, at_start_vertex, at_end_vertex, flipped, edge, k_start, k_end) for every wall piece
     after door cuts. Edge i runs from point i to point i+1; k_start/k_end are the mitre factors (see `mitres`), only
     meaningful at a real vertex (door cuts get square ends).
 
     flipped=False means the image's top edge (its front) faces left of travel; walls are oriented so the
-    front faces into the room (or out of it with room flip=true).
+    front faces into the room (or out of it with room flip=true). `room` may be a Hole (a pillar), whose walls face
+    out of the hole.
     """
-    for room in m.rooms:
+    for room in walled(m):
         pts = shape(room)
         if len(pts) < 3:
             continue
@@ -266,7 +272,18 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     # floors, then walls on top, then doors
     for r in m.rooms:
         if len(r.points) >= 3:
-            out.append(f'<polygon{di(r.idx)} points="{_pts(shape(r))}" fill="{fill(r.floor) or "#c8c2b4"}"/>')
+            holes = [ho for ho in r.holes if len(ho.points) >= 3]
+            d = " ".join(f"M{_pts(shape(x))}Z" for x in [r, *holes])
+            out.append(f'<path{di(r.idx)} d="{d}" fill-rule="evenodd" fill="{fill(r.floor) or "#c8c2b4"}"/>')
+            for ho in holes:
+                pts = shape(ho)
+                if editor:  # clickable even without a wall; objects drawn above still get their clicks first
+                    out.append(f'<polygon{di(ho.idx)} points="{_pts(pts)}" fill="#000" fill-opacity="0"/>')
+                smat = m.materials.get(ho.surface) if ho.wall == "" and ho.surface else None
+                if smat and smat.src:  # an abyss rim: on the floor around the hole, the image's top edge facing in
+                    inward = 1 if signed_area(pts) > 0 else -1
+                    out += _edge_surfaces(pts, shape_edges(ho), -inward * smat.thickness, 0, 0,
+                                          fill(ho.surface, inward > 0), di(ho.idx))
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
     segs = list(wall_segments(m))
     for r, a, b, va, vb, flipped, _, ka, kb in segs:
@@ -278,7 +295,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         elif r.wall is None:
             out.append(f'<line{di(r.idx)} x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" '
                        f'stroke="#222" stroke-width="0.15" stroke-linecap="square"/>')
-    for r in m.rooms:
+    for r in walled(m):
         wall, sid = m.materials.get(r.wall) if r.wall else None, room_surface(m, r)
         smat = m.materials.get(sid) if sid else None
         if not (wall and wall.src and smat and smat.src):
