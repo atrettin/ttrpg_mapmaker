@@ -186,9 +186,11 @@ def lighting_svg(m: Map) -> list[str]:
     same width everywhere, not wider with distance from the occluder."""
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
+    every = occluders(m)  # once: smoothing the walls is the slow part; only a blocks_sight light needs its own list
     for i, (o, radius, color) in enumerate(lights(m)):
         color = escape(color)
-        segs = occluders(m, skip=o)
+        k = m.classes.get(o.cls)
+        segs = occluders(m, skip=o) if k and k.blocks_sight else every
         origin = light_origin(m, (o.x, o.y), segs)
         poly = visibility(origin, segs, radius)
         c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'

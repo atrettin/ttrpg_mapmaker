@@ -594,6 +594,7 @@ def test_line_blocks_sight(tmp_path):
     from mapmaker.lighting import occluders, visibility
 
     mp = copy_example(tmp_path)
+    edit(mp, ' blocks_sight="true"', "")  # the example's curtain blocks sight: start without
     m, _ = load(mp)
     assert (5, 2.8) not in [s[0] for s in occluders(m)]
     edit(mp, 'points="5,2.8 17,2.8" flip="true"', 'points="5,2.8 17,2.8" flip="true" blocks_sight="true"')
@@ -608,6 +609,7 @@ def test_line_blocks_sight(tmp_path):
 def test_ambient_occlusion(tmp_path):
     mp = copy_example(tmp_path)
     unlit(mp)
+    edit(mp, ' ao="0.5"', "")  # the example has AO on: start without
     before = render_svg(load(mp)[0], str)
     edit(mp, 'ppc="100"', 'ppc="100" ao="0"')
     assert render_svg(load(mp)[0], str) == before
