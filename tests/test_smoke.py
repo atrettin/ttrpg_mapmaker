@@ -387,7 +387,7 @@ def test_lighting_only_when_ambient_below_one(tmp_path):
     svg = render_svg(m, str)
     assert svg.index('id="lighting"') < svg.index(">Lobby</text>")  # labels stay readable on top
     assert 'id="lighting"' in svg and 'id="lighting"' not in render_svg(m, str, lighting=False)
-    assert 'mask id="lc0"' in svg and 'mask id="lb0"' in svg and 'clipPath id="lc' not in svg  # soft shadows
+    assert 'clipPath id="lb0"' in svg and 'filter="url(#lsoft)"' in svg  # soft shadows, bounce
     d = to_dd2vtt(m)
     assert d["environment"]["ambient_light"] == "ff404040"
     assert d["image"] == to_dd2vtt(load(EX / "main.map.xml")[0])["image"]  # unlit

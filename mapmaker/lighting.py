@@ -12,18 +12,18 @@ import shapely
 from . import geometry
 from .export import _obj_outline
 from .model import Area, Line, Map, Obj
-from .render import _blur_mask, _f, _pts, _region, line_widths, shape, wall_segments
+from .render import _f, _pts, line_widths, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
 AO_WIDTH = 0.3  # stroke width (cells) of the dark source along every occluder
 AO_SPREAD = 0.4  # blur sigma (cells): how far the darkening reaches into the floor
-SOFT = 0.3  # shadow edge blur, as a fraction of the light's radius
+SOFT = 0.6  # shadow edge blur sigma (cells); one blur over all lights' cuts, not one per light (resvg cost)
 BOUNCE = 0.3  # strength of the fill light inside shadows, relative to the direct light
 BOUNCE_POINTS = 6  # wall points that act as secondary lights
 BOUNCE_REACH = 0.6  # their reach, as a fraction of the light's radius
 BOUNCE_PULL = 0.05  # how far each is pulled off its wall toward the light (cells)
-BOUNCE_SOFT = 2  # the fill light's edge blur, in penumbra widths
+BOUNCE_SOFT = 2  # the fill light's edge blur, in multiples of SOFT
 
 
 def light_origin(m: Map, p, segments):
@@ -181,34 +181,38 @@ def ao_svg(m: Map) -> list[str]:
 def lighting_svg(m: Map) -> list[str]:
     """Darkness over the whole map, as opaque as 1-ambient in each region (a mask of white at that opacity), cut
     away by each light's falloff inside its visibility polygon, then a faint glow of the light's colour in the same
-    (blurred) mask. A one-bounce fill light, weaker and softer, cuts into the shadows."""
+    clip. A one-bounce fill light, weaker, cuts into the shadows. All cuts (and glows) are blurred together, the
+    bounce more, so shadow edges are soft: two or three blurs per map, not per light. shortcut: the penumbra is the
+    same width everywhere, not wider with distance from the occluder."""
     w, h = _f(m.width), _f(m.height)
-    defs, cuts, glows = [], [], []
+    defs, cuts, bounces, glows = [], [], [], []
     for i, (o, radius, color) in enumerate(lights(m)):
         color = escape(color)
         segs = occluders(m, skip=o)
         origin = light_origin(m, (o.x, o.y), segs)
         poly = visibility(origin, segs, radius)
         c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'
-        blend = SOFT * radius
-        reg = _region([(o.x - radius, o.y - radius), (o.x + radius, o.y + radius)], 2 * blend * BOUNCE_SOFT)
         bounce = bounce_region(origin, segs, radius, poly)
-        rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(bounce))
-        fill = f'<path d="{rings}" fill="#fff" fill-rule="evenodd"/>'
         defs.append(
-            _blur_mask(f"lc{i}", reg, blend, f'<polygon points="{_pts(poly)}" fill="#fff"/>')
-            + (_blur_mask(f"lb{i}", reg, blend * BOUNCE_SOFT, fill) if not bounce.is_empty else "")
-            + f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>'
+            f'<clipPath id="lc{i}"><polygon points="{_pts(poly)}"/></clipPath>'
+            f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>'
             f'<stop offset="0" stop-color="#000"/><stop offset="0.5" stop-color="#000" stop-opacity="0.7"/>'
             f'<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
             f'<radialGradient id="lk{i}" gradientUnits="userSpaceOnUse" {c}>'
             f'<stop offset="0" stop-color="{color}" stop-opacity="{GLOW_OPACITY}"/>'
             f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></radialGradient>'
         )
-        cuts.append(f'<circle {c} fill="url(#lg{i})" mask="url(#lc{i})"/>')
+        cuts.append(f'<circle {c} fill="url(#lg{i})" clip-path="url(#lc{i})"/>')
+        glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
         if not bounce.is_empty:
-            cuts.append(f'<circle {c} fill="url(#lg{i})" fill-opacity="{BOUNCE}" mask="url(#lb{i})"/>')
-        glows.append(f'<circle {c} fill="url(#lk{i})" mask="url(#lc{i})"/>')
+            rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(bounce))
+            defs.append(f'<clipPath id="lb{i}"><path d="{rings}" clip-rule="evenodd"/></clipPath>')
+            bounces.append(f'<circle {c} fill="url(#lg{i})" fill-opacity="{BOUNCE}" clip-path="url(#lb{i})"/>')
+    region = f'filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"'
+    defs.append(
+        f'<filter id="lsoft" {region}><feGaussianBlur stdDeviation="{_f(SOFT)}"/></filter>'
+        f'<filter id="lsoftb" {region}><feGaussianBlur stdDeviation="{_f(SOFT * BOUNCE_SOFT)}"/></filter>'
+    )
     lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
     floors = f'<path d="{lit}" clip-rule="evenodd"/>' if lit else ""
     on_floor = ' clip-path="url(#lfloor)"' if lit else ""  # nothing to light on: light everything
@@ -217,12 +221,13 @@ def lighting_svg(m: Map) -> list[str]:
         f'fill-rule="evenodd"/>'
         for d, g in ambient_regions(m).items()
     )
+    soft = lambda f, body: f'<g filter="url(#{f})">{"".join(body)}</g>' if body else ""
     return [
         (
             f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}<clipPath id="lfloor">{floors}</clipPath>'
             f'<mask id="ldark" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
-            f'{dark}<g{on_floor}>{"".join(cuts)}</g></mask></defs>'
+            f'{dark}<g{on_floor}>{soft("lsoftb", bounces)}{soft("lsoft", cuts)}</g></mask></defs>'
             f'<rect width="{w}" height="{h}" fill="#000" mask="url(#ldark)"/>'
-            f'<g style="mix-blend-mode:screen"><g{on_floor}>{"".join(glows)}</g></g></g>'
+            f'<g style="mix-blend-mode:screen"><g{on_floor}>{soft("lsoft", glows)}</g></g></g>'
         )
     ]
