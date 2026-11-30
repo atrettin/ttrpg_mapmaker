@@ -63,8 +63,10 @@ function setDoc(path, text, hash) {
 // On 409 (the agent wrote the file meanwhile) it reloads and replays the same mutation on the fresh text.
 // Edits run one at a time, so rapid clicks never race each other.
 let queue = Promise.resolve();
-const edit = (path, mutate) => (queue = queue.then(() => editNow(path, mutate)).catch(e => status(String(e), true)));
-async function editNow(path, mutate) {
+// view: how to show the result; the default re-renders the map, an edit that can't change the picture passes less.
+const edit = (path, mutate, view = refresh) =>
+  (queue = queue.then(() => editNow(path, mutate, view)).catch(e => status(String(e), true)));
+async function editNow(path, mutate, view) {
   S.busy = true;
   try {
     let d = S.docs[path];
@@ -84,7 +86,7 @@ async function editNow(path, mutate) {
     S.redo = [];
     if (res instanceof Element && path === S.mapPath) S.sel = { idx: idxOf(res), edge: keepEdge.get(res) };
     setDoc(path, r.body.text, r.body.hash);
-    await refresh();
+    await view();
   } finally { S.busy = false; }
 }
 const editEl = (path, loc, fn) => edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; });
@@ -152,7 +154,8 @@ async function refresh() {
   if (!info.ok) return status(info.body?.error || 'render failed', true);
   S.info = info.body;
   const { width: W, height: H } = S.info.map;
-  $('#map').innerHTML = svg;
+  // an edit that doesn't change the picture (a lock, a desc) keeps the old SVG: re-rasterising its filters is slow
+  if (svg !== S.svgText) { $('#map').innerHTML = svg; S.svgText = svg; }
   const svgEl = $('#map svg');
   if (svgEl) { svgEl.setAttribute('width', W * BASE); svgEl.setAttribute('height', H * BASE); }
   const ov = $('#overlay');
@@ -367,7 +370,13 @@ const lockBtn = (btn, el) => btn('🔒', 'Lock/unlock: locked elements can\'t be
     if (!t) return false;
     setAttrs(t, { locked: t.getAttribute('locked') === 'true' ? null : 'true' });
     return true;
-  }));
+  }, relock));
+// after a lock toggle: the picture is unchanged, only the selection (a locked element can't stay selected) and panels
+function relock() {
+  if (S.sel && isLocked(elAt(S.sel.idx))) S.sel = null;
+  renderPanels();
+  drawOverlay();
+}
 function renderPanels() {
   const doc = mapDoc(), root = doc.documentElement;
   $('#title').textContent = root.getAttribute('name') || S.mapPath;
@@ -1054,6 +1063,7 @@ vp.addEventListener('pointermove', e => {
     d.moved ||= Math.hypot(p.x - d.start.x, p.y - d.start.y) > 0.1;
     // live preview: objects move/rotate in place; everything else shows its new outline
     const g = $(`#map [data-idx="${S.sel.idx}"]`);
+    S.svgText = null;  // the shown SVG no longer matches its text: the next refresh must replace it
     if (el.tagName === 'obj' && g) {
       const t = el.cloneNode(); setAttrs(t, d.attrs);
       const sc = +t.getAttribute('scale') || 1;
