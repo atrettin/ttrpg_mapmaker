@@ -1,0 +1,5 @@
+# Formatting-only commits, skipped by git blame.
+# Enable locally: git config blame.ignoreRevsFile .git-blame-ignore-revs (GitHub uses this file automatically)
+
+# Reformat with black
+ff7cb1635d53d6d1a5f1216e3c041ac7d90727f6
