@@ -444,7 +444,7 @@ def _pattern(pid, mat, kind, href) -> str:
 
 def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True) -> str:
     """href(path) -> URL used in <image>. editor=True adds data-idx hooks and shows invisible things.
-    lighting=False skips the darkness/light pass (it only runs when the map's ambient < 1)."""
+    lighting=False skips the darkness/light pass (it only runs when some ambient < 1)."""
     out = []
     w, h = m.width, m.height
     out.append(
@@ -608,7 +608,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     out.insert(
         defs_at, "<defs>" + "".join(_pattern(pid, mat, kind, href) for pid, (mat, kind) in used.items()) + "</defs>"
     )
-    if lighting and m.ambient < 1:
+    if lighting and m.dark:
         from .lighting import lighting_svg  # late import: lighting imports render
 
         out += lighting_svg(m)

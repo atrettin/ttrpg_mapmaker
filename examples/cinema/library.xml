@@ -61,7 +61,7 @@
       <sprite w="0.7" h="0.7">
         <variant src="assets/lantern.png" />
       </sprite>
-      <light radius="6" color="#ffd890" />
+      <light radius="4" color="#ffd890" />
     </class>
   </classes>
 </library>

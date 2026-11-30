@@ -339,9 +339,30 @@ def test_visibility_shadow_behind_wall():
     assert _inside((2, 5), on_wall) and not _inside((0.5, 5), on_wall)
 
 
+def test_ambient_per_room_and_background(tmp_path):
+    from mapmaker.lighting import ambient_regions
+
+    mp = copy_example(tmp_path)
+    for a in (' ambient="0.4"', ' ambient="0.55"'):
+        edit(mp, a, "")
+    edit(mp, 'ambient="0.95"', 'ambient="0.9"')  # only a room is dim: the lighting pass still runs
+    m, r = load(mp)
+    assert r.errors == [] and m.dark and 'id="lighting"' in render_svg(m, str)
+    edit(mp, 'id="hall"', 'id="hall" ambient="0.5"')
+    edit(mp, 'lit="true"', 'lit="true" ambient="0.2"')
+    m, _ = load(mp)
+    at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
+    assert at(m, 25, 9) == [0.9] and at(m, 10, 9) == [0.5] and at(m, 33, 9) == [0.2]
+    edit(mp, 'ambient="0.9"', 'ambient="1"')
+    assert at(load(mp)[0], 25, 9) == []  # full light: no darkness there
+    edit(mp, 'ambient="0.5"', 'ambient="-1"')
+    assert any("ambient" in e for e in load(mp)[1].errors)
+
+
 def test_lighting_only_when_ambient_below_one(tmp_path):
     mp = copy_example(tmp_path)
-    edit(mp, ' ambient="0.4"', "")
+    for a in (' ambient="0.4"', ' ambient="0.55"', ' ambient="0.95"'):
+        edit(mp, a, "")
     m, _ = load(mp)
     assert 'id="lighting"' not in render_svg(m, str)
     edit(mp, 'ppc="100"', 'ppc="100" ambient="0.25"')

@@ -1,9 +1,9 @@
 <map version="1" name="Cinema" width="35" height="18" ppc="100" ambient="0.4">
   <include src="library.xml" />
-  <base locked="true">
-    <background color="#1b1b1b" material="concrete" lit="true" />
-    <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="Main screening hall." />
-    <room id="lobby" floor="tiles" wall="brick" points="21,5 31,5 31,13 21,13" desc="Lobby with ticket counter." />
+  <base>
+    <background color="#1b1b1b" material="concrete" lit="true" ambient="0.35" />
+    <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" ambient="0.5" desc="Main screening hall." />
+    <room id="lobby" floor="tiles" wall="brick" points="21,5 31,5 31,13 21,13" ambient="0.95" desc="Lobby with ticket counter." />
     <door id="hall-door" kind="door" from="21,8" to="21,10" />
     <door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance." />
   </base>
@@ -67,9 +67,9 @@
   </layer>
   <layer id="gm" name="GM notes" gm="true">
     <label x="26" y="12" text="Lobby" size="0.6" />
-    <obj class="lamp" x="19.5" y="2.5" />
-    <obj class="lamp" x="2.5" y="2.5" />
-    <obj class="lamp" x="2.5" y="14.5" />
-    <obj class="lamp" x="19.5" y="14.5" />
+    <obj class="torch" x="1.5" y="4.5" rot="270" />
+    <obj class="torch" x="20.5" y="4.5" rot="90" />
+    <obj class="torch" x="20.5" y="15.5" rot="90" />
+    <obj class="torch" x="1.5" y="15.5" rot="270" />
   </layer>
 </map>

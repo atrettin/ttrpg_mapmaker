@@ -117,9 +117,24 @@ def lit_geometry(m: Map):
     return shapely.union_all(parts, grid_size=geometry.GRID)
 
 
+def ambient_regions(m: Map):
+    """{darkness (1 - ambient): region}: each room floor at its own `ambient` (else the map's), the rest of the map
+    (outside the rooms, holes) at the background's. A later room covers an earlier one. The regions only touch, so
+    their seams sit on walls."""
+    regions, covered = {}, shapely.Polygon()
+    add = lambda a, g: regions.__setitem__(1 - a, shapely.union(regions.get(1 - a, shapely.Polygon()), g))
+    for r, f in reversed(list(zip((r for r in m.rooms if len(r.points) >= 3), floors(m)))):
+        add(m.ambient if r.ambient is None else r.ambient, f.difference(covered))
+        covered = covered.union(geometry.polygon(shape(r)))  # the outline without holes: holes show the background
+    bg = m.ambient if m.background_ambient is None else m.background_ambient
+    add(bg, shapely.box(0, 0, m.width, m.height).difference(covered))
+    return {d: g for d, g in regions.items() if d > 0 and not g.is_empty}
+
+
 def lighting_svg(m: Map) -> list[str]:
-    """Darkness at opacity 1-ambient over the whole map, cut away by each light's falloff inside its visibility
-    polygon, then a faint glow of the light's colour in the same clip."""
+    """Darkness over the whole map, as opaque as 1-ambient in each region (a mask of white at that opacity), cut
+    away by each light's falloff inside its visibility polygon, then a faint glow of the light's colour in the same
+    clip."""
     w, h = _f(m.width), _f(m.height)
     defs, cuts, glows = [], [], []
     for i, (o, radius, color) in enumerate(lights(m)):
@@ -141,12 +156,17 @@ def lighting_svg(m: Map) -> list[str]:
     lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
     floors = f'<path d="{lit}" clip-rule="evenodd"/>' if lit else ""
     on_floor = ' clip-path="url(#lfloor)"' if lit else ""  # nothing to light on: light everything
+    dark = "".join(
+        f'<path d="{" ".join(f"M{_pts(r)}Z" for r in geometry.rings(g))}" fill="#fff" fill-opacity="{_f(d)}" '
+        f'fill-rule="evenodd"/>'
+        for d, g in ambient_regions(m).items()
+    )
     return [
         (
             f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}<clipPath id="lfloor">{floors}</clipPath>'
             f'<mask id="ldark" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
-            f'<rect width="{w}" height="{h}" fill="#fff"/><g{on_floor}>{"".join(cuts)}</g></mask></defs>'
-            f'<rect width="{w}" height="{h}" fill="#000" opacity="{_f(1 - m.ambient)}" mask="url(#ldark)"/>'
+            f'{dark}<g{on_floor}>{"".join(cuts)}</g></mask></defs>'
+            f'<rect width="{w}" height="{h}" fill="#000" mask="url(#ldark)"/>'
             f'<g style="mix-blend-mode:screen"><g{on_floor}>{"".join(glows)}</g></g></g>'
         )
     ]

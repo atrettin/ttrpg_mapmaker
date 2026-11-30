@@ -426,6 +426,8 @@ function renderPanels() {
   for (const [id, m] of Object.entries(S.info.materials)) bgSel.add(new Option(id, id));
   bgSel.value = bg?.getAttribute('material') || '';
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
+  $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
+  $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
 
   // materials
   const mats = $('#materials');
@@ -532,6 +534,10 @@ function renderInspector() {
       continue;
     }
     field(box, a, el.getAttribute(a), v => editEl(S.mapPath, loc, e => setAttrs(e, { [a]: v })), a === 'desc');
+  }
+  if (el.tagName === 'room' && !el.hasAttribute('ambient')) {  // light level away from lights; the map's if unset
+    field(box, `ambient (0–1, empty = map's ${mapDoc().documentElement.getAttribute('ambient') ?? '1'})`, '',
+      v => editEl(S.mapPath, loc, e => setAttrs(e, { ambient: v })));
   }
   if (!el.hasAttribute('desc')) field(box, 'desc (optional)', '', v => editEl(S.mapPath, loc, e => setAttrs(e, { desc: v })), true);
   field(box, 'add attribute (name=value)', '', v => {
@@ -1178,6 +1184,7 @@ const bgEdit = attrs => edit(S.mapPath, doc => {
 $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
 $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 $('#bg-lit').onchange = e => bgEdit({ lit: e.target.checked ? 'true' : null });
+$('#bg-ambient').onchange = e => bgEdit({ ambient: e.target.value });
 
 // import
 async function uploadAsset(file, params) {  // -> {id, file} or null (error shown)

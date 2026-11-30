@@ -37,7 +37,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   in the GUI renumbers `<edge>` and `edges=`.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
-  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); room holes stay dark. A line catches light on its band with round joints. Labels
+  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); room holes stay dark. `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
+  map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
 - Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
@@ -117,6 +118,8 @@ Simplifications that work for now; revisit if they cause trouble.
   ring to `_edge_surfaces` ([render.py](../mapmaker/render.py)).
 - Blended merged rooms make the PNG raster noticeably slower (grotto: ~5 s → ~6.3 s); the SVG itself stays fast.
 - Maps must sit directly in the project folder (no subfolders) for the switcher and links to find them.
+- `.dd2vtt` exports only the map's `ambient`: Universal VTT has one global level, so per-room and background levels
+  are lost there.
 - Links are GUI/agent-only: Universal VTT has no way to link maps, so exports drop them.
 - Undoing an edit made on another map first switches to that map.
 - The server uses one global lock; fine for a single local user ([server.py](../mapmaker/server.py)).

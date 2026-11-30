@@ -39,7 +39,7 @@ project/
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
   <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
-    <background color="#1b1b1b"/>                                    <!-- or material="<material>"; lit="true": see Lights -->
+    <background color="#1b1b1b"/>                                    <!-- or material="<material>"; lit, ambient: see Lights -->
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
     <room id="cave" floor="stone" wall="rock" smooth="true" points="...">
       <edge i="2" smooth="false" wall="brick"/>                      <!-- per-edge override: edge 2 straight, brick -->
@@ -133,12 +133,13 @@ Library definitions:
   smoothly; a curved edge next to a straight one keeps a corner. **When you insert or remove points, renumber the
   `<edge i>` children and `edges=` so they stay on the same segments.**
 - **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
-  all. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors
+  all. A `<room ambient>` sets its own floor's level (a bright lobby on a dark night), `<background ambient>` the
+  level outside the rooms and in room holes; both default to the map's. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors
   and `blocks_sight` objects (their first sprite's rectangle) cast shadows; openings let light through; an object
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
   street, a yard: lanterns outside a building); room holes (abysses) stay dark either way. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
-  VTT lights it from the exported lights and ambient).
+  VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.
