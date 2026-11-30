@@ -141,6 +141,9 @@ Library definitions:
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
   street, a yard: lanterns outside a building); room holes (abysses) stay dark either way. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
   VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
+- **Ambient occlusion**: `ao` on `<map>` (0 to 1, default 0 = off, try 0.4) darkens floors near walls, closed doors
+  and `blocks_sight` objects, more in corners and narrow gaps. It works at any `ambient`; objects drawn on the floor
+  are not shaded.
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.

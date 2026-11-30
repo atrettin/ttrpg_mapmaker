@@ -589,3 +589,21 @@ def test_line_blocks_sight(tmp_path):
     assert 'blocks_sight="true"' in canonical(mp.read_text())
     vis = shapely.Polygon(visibility((10, 4), occluders(m), 6))  # a light in front of the curtain...
     assert vis.contains(shapely.Point(10, 3)) and not vis.contains(shapely.Point(10, 1.5))  # ...doesn't reach behind
+
+
+def test_ambient_occlusion(tmp_path):
+    mp = copy_example(tmp_path)
+    unlit(mp)
+    before = render_svg(load(mp)[0], str)
+    edit(mp, 'ppc="100"', 'ppc="100" ao="0"')
+    assert render_svg(load(mp)[0], str) == before
+    off = render_png(load(mp)[0])
+    edit(mp, 'ao="0"', 'ao="0.8"')
+    m, r = load(mp)
+    assert r.errors == [] and m.ao == 0.8
+    on = render_png(m)
+    px = lambda png, x, y: int(Image.open(BytesIO(png)).convert("L").load()[int(x * m.ppc), int(y * m.ppc)])  # type: ignore
+    assert px(on, 1.5, 5) < px(off, 1.5, 5)  # just inside the hall's west wall
+    assert px(on, 8, 5) == px(off, 8, 5)  # mid-room
+    edit(mp, 'ao="0.8"', 'ao="2"')
+    assert any("'ao'" in e for e in load(mp)[1].errors)

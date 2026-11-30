@@ -511,6 +511,10 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                     out.append(f'<polygon{di(ho.idx)} points="{_pts(pts)}" fill="#000" fill-opacity="0"/>')
                 # an abyss rim (edges without a wall): on the floor around the hole, the image's top edge facing in
                 out += _rims(m, ho, pts, fill, di(ho.idx), lambda e, ho=ho: edge_wall(ho, e) == "")
+    if m.ao:
+        from .lighting import ao_svg  # late import: lighting imports render
+
+        out += ao_svg(m)
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
     rings = list(wall_rings(m))
     ring_segs = [list(ring_segments(m, *ring)) for ring in rings]
