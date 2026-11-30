@@ -1,4 +1,4 @@
-<map version="1" name="Grotto" width="30" height="22" ppc="100" ambient="0.2">
+<map version="1" name="Grotto" width="30" height="22" ppc="100" ambient="0.2" ao="0.4">
   <include src="library.xml" />
   <base>
     <background color="#000000" />

@@ -1,4 +1,4 @@
-<map version="1" name="Cinema" width="35" height="18" ppc="100" ambient="0.4">
+<map version="1" name="Cinema" width="35" height="18" ppc="100" ambient="0.4" ao="0.5">
   <include src="library.xml" />
   <base>
     <background color="#1b1b1b" material="concrete" lit="true" ambient="0.35" />
@@ -9,7 +9,7 @@
   </base>
   <layer id="decor" name="Decor">
     <area material="rug" points="24,8 28,8 28,12 24,12" surface="tassel" edges="1,3" />
-    <line material="curtain" points="5,2.8 17,2.8" flip="true" desc="Curtain in front of the screen, front faces the audience." />
+    <line material="curtain" points="5,2.8 17,2.8" flip="true" blocks_sight="true" desc="Curtain in front of the screen, front faces the audience." />
     <line material="stairs" points="11,5.5 11,15.5" surface="aislelight" desc="Centre aisle, rising from the front row to the back." />
     <line material="stairs" points="4.5,5.5 4.5,15.5" width="1.5" surface="aislelight" desc="Left aisle." />
     <line material="stairs" points="17.5,5.5 17.5,15.5" width="1.5" surface="aislelight" desc="Right aisle." />
