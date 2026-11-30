@@ -12,12 +12,18 @@ import shapely
 from . import geometry
 from .export import _obj_outline
 from .model import Area, Line, Map, Obj
-from .render import _f, _pts, line_widths, shape, wall_segments
+from .render import _blur_mask, _f, _pts, _region, line_widths, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
 AO_WIDTH = 0.3  # stroke width (cells) of the dark source along every occluder
 AO_SPREAD = 0.4  # blur sigma (cells): how far the darkening reaches into the floor
+SOFT = 0.3  # shadow edge blur, as a fraction of the light's radius
+BOUNCE = 0.3  # strength of the fill light inside shadows, relative to the direct light
+BOUNCE_POINTS = 6  # wall points that act as secondary lights
+BOUNCE_REACH = 0.6  # their reach, as a fraction of the light's radius
+BOUNCE_PULL = 0.05  # how far each is pulled off its wall toward the light (cells)
+BOUNCE_SOFT = 2  # the fill light's edge blur, in penumbra widths
 
 
 def light_origin(m: Map, p, segments):
@@ -59,6 +65,23 @@ def visibility(origin, segments, radius):
     t = np.full(len(rays), float(radius))
     np.minimum.at(t, ri, shapely.distance(o, shapely.intersection(rays[ri], near[si])))  # nearest hit per ray
     return [tuple(p) for p in (origin + t[:, None] * d).tolist()]
+
+
+def bounce_region(origin, segments, radius, poly):
+    """Where a light's one-bounce fill reaches: the union of what a few points on the walls it hits (spread by angle,
+    nudged off the wall) see, within `radius * BOUNCE_REACH`, clipped to the light's disc."""
+    o = np.asarray(origin, float)
+    pts = np.asarray(poly, float).reshape(-1, 2)
+    hit = np.flatnonzero(np.hypot(*(pts - o).T) < radius * (1 - 1e-6))
+    if not len(hit):
+        return shapely.Polygon()
+    parts = []
+    for p in pts[hit[np.linspace(0, len(hit) - 1, min(BOUNCE_POINTS, len(hit))).round().astype(int)]]:
+        d = np.hypot(*(o - p))
+        p = p + (o - p) / max(d, 1e-9) * min(BOUNCE_PULL, d)
+        # buffer(0) repairs the rare self-touching ray polygon, which would make the union raise
+        parts.append(shapely.Polygon(visibility(tuple(p), segments, radius * BOUNCE_REACH)).buffer(0))
+    return shapely.union_all(parts).intersection(shapely.Point(origin).buffer(radius))
 
 
 def occluders(m: Map, skip=None):
@@ -158,25 +181,34 @@ def ao_svg(m: Map) -> list[str]:
 def lighting_svg(m: Map) -> list[str]:
     """Darkness over the whole map, as opaque as 1-ambient in each region (a mask of white at that opacity), cut
     away by each light's falloff inside its visibility polygon, then a faint glow of the light's colour in the same
-    clip."""
+    (blurred) mask. A one-bounce fill light, weaker and softer, cuts into the shadows."""
     w, h = _f(m.width), _f(m.height)
     defs, cuts, glows = [], [], []
     for i, (o, radius, color) in enumerate(lights(m)):
         color = escape(color)
         segs = occluders(m, skip=o)
-        poly = visibility(light_origin(m, (o.x, o.y), segs), segs, radius)
+        origin = light_origin(m, (o.x, o.y), segs)
+        poly = visibility(origin, segs, radius)
         c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'
+        blend = SOFT * radius
+        reg = _region([(o.x - radius, o.y - radius), (o.x + radius, o.y + radius)], 2 * blend * BOUNCE_SOFT)
+        bounce = bounce_region(origin, segs, radius, poly)
+        rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(bounce))
+        fill = f'<path d="{rings}" fill="#fff" fill-rule="evenodd"/>'
         defs.append(
-            f'<clipPath id="lc{i}"><polygon points="{_pts(poly)}"/></clipPath>'
-            f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>'
+            _blur_mask(f"lc{i}", reg, blend, f'<polygon points="{_pts(poly)}" fill="#fff"/>')
+            + (_blur_mask(f"lb{i}", reg, blend * BOUNCE_SOFT, fill) if not bounce.is_empty else "")
+            + f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>'
             f'<stop offset="0" stop-color="#000"/><stop offset="0.5" stop-color="#000" stop-opacity="0.7"/>'
             f'<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
             f'<radialGradient id="lk{i}" gradientUnits="userSpaceOnUse" {c}>'
             f'<stop offset="0" stop-color="{color}" stop-opacity="{GLOW_OPACITY}"/>'
             f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></radialGradient>'
         )
-        cuts.append(f'<circle {c} fill="url(#lg{i})" clip-path="url(#lc{i})"/>')
-        glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
+        cuts.append(f'<circle {c} fill="url(#lg{i})" mask="url(#lc{i})"/>')
+        if not bounce.is_empty:
+            cuts.append(f'<circle {c} fill="url(#lg{i})" fill-opacity="{BOUNCE}" mask="url(#lb{i})"/>')
+        glows.append(f'<circle {c} fill="url(#lk{i})" mask="url(#lc{i})"/>')
     lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
     floors = f'<path d="{lit}" clip-rule="evenodd"/>' if lit else ""
     on_floor = ' clip-path="url(#lfloor)"' if lit else ""  # nothing to light on: light everything
