@@ -607,3 +607,18 @@ def test_ambient_occlusion(tmp_path):
     assert px(on, 8, 5) == px(off, 8, 5)  # mid-room
     edit(mp, 'ao="0.8"', 'ao="2"')
     assert any("'ao'" in e for e in load(mp)[1].errors)
+
+
+def test_drop_shadow(tmp_path):
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    svg = lambda: render_svg(load(mp)[0], lambda p: p.name)
+    wrap = '<g filter="url(#drop)">'
+    s = svg()
+    n_chair = len(re.findall(r'<obj [^>]*class="chair"', mp.read_text()))
+    n_screen = len(re.findall(r'<obj [^>]*class="screen"', mp.read_text()))
+    assert '<filter id="drop"' in s and s.count(wrap) == n_chair + n_screen  # trapdoor and lamp get none
+    edit(lib, '<class id="chair" blocks_movement="true"', '<class id="chair" shadow="false" blocks_movement="true"')
+    assert svg().count(wrap) == n_screen
+    edit(lib, '<class id="screen" blocks_movement="true"', '<class id="screen" shadow="false" blocks_movement="true"')
+    assert "#drop" not in svg()

@@ -70,7 +70,7 @@ Library definitions:
 <!-- Any material may be used anywhere. `tile` says how its image was made: 2d tiles both ways (floors, areas),
      1d is a strip (walls, lines, surfaces). Used as a strip, a 2d image is squeezed to `thickness` (default 0.25)
      and `size` long; used on a floor, a 1d image tiles at its own aspect. Pick by the look you want. -->
-<class id="chair" blocks_movement="true" blocks_sight="false" desc="What it is; which way its front faces at rot=0.">
+<class id="chair" blocks_movement="true" blocks_sight="false" shadow="true" desc="What it is; which way its front faces at rot=0.">
   <sprite w="1" h="1">                                <!-- size in cells; centred on the anchor unless x/y given -->
     <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->
     <variant src="assets/chair_b.png"/>
