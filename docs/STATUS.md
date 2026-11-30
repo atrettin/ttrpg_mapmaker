@@ -61,6 +61,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
   `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
 - A `<stairs>` element with up/down direction.
+- **Surface thickness**: a thickness setting for surfaces, per path (`<line>`), with a per-edge override (`<edge i>`).
 - **Hex grid.**
 
 ### Rendering and export
