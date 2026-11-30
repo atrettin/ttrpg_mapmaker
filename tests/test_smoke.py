@@ -574,3 +574,21 @@ def test_edge_overrides(tmp_path):
     edit(mp, '<edge i="2" material="rock"/><edge i="0" wall="rock"/>', '<edge i="0"/><edge i="0" material="tiles"/>')
     errs = load(mp)[1].errors
     assert any("duplicate <edge" in e for e in errs)
+
+
+def test_ambient_occlusion(tmp_path):
+    mp = copy_example(tmp_path)
+    unlit(mp)
+    before = render_svg(load(mp)[0], str)
+    edit(mp, 'ppc="100"', 'ppc="100" ao="0"')
+    assert render_svg(load(mp)[0], str) == before
+    off = render_png(load(mp)[0])
+    edit(mp, 'ao="0"', 'ao="0.8"')
+    m, r = load(mp)
+    assert r.errors == [] and m.ao == 0.8
+    on = render_png(m)
+    px = lambda png, x, y: int(Image.open(BytesIO(png)).convert("L").load()[int(x * m.ppc), int(y * m.ppc)])  # type: ignore
+    assert px(on, 1.5, 5) < px(off, 1.5, 5)  # just inside the hall's west wall
+    assert px(on, 8, 5) == px(off, 8, 5)  # mid-room
+    edit(mp, 'ao="0.8"', 'ao="2"')
+    assert any("'ao'" in e for e in load(mp)[1].errors)

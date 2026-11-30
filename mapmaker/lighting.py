@@ -16,6 +16,8 @@ from .render import _f, _pts, line_widths, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
+AO_WIDTH = 0.3  # stroke width (cells) of the dark source along every occluder
+AO_SPREAD = 0.4  # blur sigma (cells): how far the darkening reaches into the floor
 
 
 def light_origin(m: Map, p, segments):
@@ -129,6 +131,25 @@ def ambient_regions(m: Map):
         covered = covered.union(outline)
     add(m.background_ambient, shapely.box(0, 0, m.width, m.height).difference(covered))
     return {d: g for d, g in regions.items() if d > 0 and not g.is_empty}
+
+
+def ao_svg(m: Map) -> list[str]:
+    """Ambient occlusion: occluder segments as blurred black strokes, clipped to what is lit, at opacity `ao`.
+    Overlapping blurs add up, so corners and narrow gaps come out darker."""
+    lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
+    d = " ".join(f"M{_pts([p, q])}" for p, q in occluders(m))
+    if not lit or not d:
+        return []
+    w, h = _f(m.width), _f(m.height)
+    return [
+        (
+            f'<defs><clipPath id="aoclip"><path d="{lit}" clip-rule="evenodd"/></clipPath>'
+            f'<filter id="aoblur" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
+            f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter></defs>'
+            f'<g id="ao" clip-path="url(#aoclip)" pointer-events="none"><g filter="url(#aoblur)" opacity="{_f(m.ao)}">'
+            f'<path d="{d}" fill="none" stroke="#000" stroke-width="{_f(AO_WIDTH)}" stroke-linecap="round"/></g></g>'
+        )
+    ]
 
 
 def lighting_svg(m: Map) -> list[str]:

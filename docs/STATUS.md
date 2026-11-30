@@ -41,6 +41,9 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
+- Ambient occlusion: `ao="0.4"` on `<map>` (0 to 1, default 0 = off) darkens room floors, areas and lines near walls, closed doors and
+  `blocks_sight` objects, more in corners and narrow gaps; baked into the PNG and `.dd2vtt` image, independent of `ambient`.
+  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded.
 - Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
   pillar, in the dd2vtt walls too); `wall=""` makes an abyss whose `surface` is a rim. Hole tool (H) in the GUI;
   moving a room moves its holes.
@@ -69,7 +72,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
-- **Render effects**: ambient occlusion and drop shadows (shadows cast by lights are done).
+- **Render effects**: drop shadows (shadows cast by lights and ambient occlusion are done).
 - **PDF print.**
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 
