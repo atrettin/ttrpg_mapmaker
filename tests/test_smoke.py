@@ -574,3 +574,18 @@ def test_edge_overrides(tmp_path):
     edit(mp, '<edge i="2" material="rock"/><edge i="0" wall="rock"/>', '<edge i="0"/><edge i="0" material="tiles"/>')
     errs = load(mp)[1].errors
     assert any("duplicate <edge" in e for e in errs)
+
+
+def test_line_blocks_sight(tmp_path):
+    from mapmaker.lighting import occluders, visibility
+
+    mp = copy_example(tmp_path)
+    m, _ = load(mp)
+    assert (5, 2.8) not in [s[0] for s in occluders(m)]
+    edit(mp, 'points="5,2.8 17,2.8" flip="true"', 'points="5,2.8 17,2.8" flip="true" blocks_sight="true"')
+    m, rep = load(mp)
+    assert not rep.errors and ((5, 2.8), (17, 2.8)) in occluders(m)
+    assert [[5, 2.8], [17, 2.8]] in [[[p["x"], p["y"]] for p in o] for o in to_dd2vtt(m)["objects_line_of_sight"]]
+    assert 'blocks_sight="true"' in canonical(mp.read_text())
+    vis = shapely.Polygon(visibility((10, 4), occluders(m), 6))  # a light in front of the curtain...
+    assert vis.contains(shapely.Point(10, 3)) and not vis.contains(shapely.Point(10, 1.5))  # ...doesn't reach behind

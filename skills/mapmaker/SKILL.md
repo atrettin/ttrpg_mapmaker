@@ -134,8 +134,9 @@ Library definitions:
   `<edge i>` children and `edges=` so they stay on the same segments.**
 - **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
   all. A `<room ambient>` sets its own floor's level (a bright lobby on a dark night), `<background ambient>` the
-  level outside the rooms and in room holes; both default to the map's. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors
-  and `blocks_sight` objects (their first sprite's rectangle) cast shadows; openings let light through; an object
+  level outside the rooms and in room holes; both default to the map's. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors,
+  `blocks_sight` objects (their first sprite's rectangle) and `<line blocks_sight="true">` (its centre line, e.g. a
+  curtain) cast shadows; openings let light through; an object
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
   street, a yard: lanterns outside a building); room holes (abysses) stay dark either way. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the

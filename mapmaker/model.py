@@ -222,6 +222,7 @@ class Line:
     smooth: bool = False
     fade: bool = False  # the two end caps fade out softly instead of ending square
     edge_props: dict[int, Edge] = field(default_factory=dict)
+    blocks_sight: bool = False  # the centre line casts shadows and exports as line of sight (a curtain)
 
 
 @dataclass
@@ -754,6 +755,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             ctx.bool(c, "smooth"),
                             ctx.bool(c, "fade"),
                             edge_children(c),
+                            ctx.bool(c, "blocks_sight"),
                         )
                     )
                 elif c.tag == "obj":

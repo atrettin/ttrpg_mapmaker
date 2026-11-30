@@ -60,14 +60,17 @@ def visibility(origin, segments, radius):
 
 
 def occluders(m: Map, skip=None):
-    """Light-blocking segments: walls, closed doors (openings let light through), outlines of blocks_sight objects."""
+    """Light-blocking segments: walls, closed doors (openings let light through), outlines of blocks_sight objects and lines."""
     segs = [(a, b) for _, a, b, *_ in wall_segments(m)]
     segs += [(d.a, d.b) for d in m.doors if d.kind == "door"]
     for lay in m.layers:
         for it in lay.items:
-            k = isinstance(it, Obj) and it is not skip and m.classes.get(it.cls)
-            if k and k.blocks_sight and (outline := _obj_outline(m, it)):
-                segs += list(itertools.pairwise(outline))
+            if isinstance(it, Line) and it.blocks_sight:
+                segs += list(itertools.pairwise(p[:2] for p in line_widths(m, it)[0]))
+            elif isinstance(it, Obj) and it is not skip:
+                k = m.classes.get(it.cls)
+                if k and k.blocks_sight and (outline := _obj_outline(m, it)):
+                    segs += list(itertools.pairwise(outline))
     return segs
 
 

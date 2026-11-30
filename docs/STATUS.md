@@ -35,6 +35,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   Doors work on straight edges of smooth rooms. GUI: select a shape, click one of its edges (or its midpoint
   handle) for the edge inspector; Esc / the back button / a click inside the shape returns. Vertex insert/remove
   in the GUI renumbers `<edge>` and `edges=`.
+- `<line blocks_sight="true">`: the line's centre line (as drawn, smoothing included) casts shadows and exports in
+  `objects_line_of_sight` (a stage curtain); GUI checkbox in the line inspector.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
   `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); room holes stay dark. `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the

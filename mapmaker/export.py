@@ -6,8 +6,8 @@ import base64
 import json
 import math
 
-from .model import Map, Obj
-from .render import render_png, wall_segments
+from .model import Line, Map, Obj
+from .render import line_widths, render_png, wall_segments
 
 xy = lambda p: {"x": round(p[0], 4), "y": round(p[1], 4)}
 
@@ -46,6 +46,8 @@ def to_dd2vtt(m: Map) -> dict:
     obj_los, lights = [], []
     for lay in m.layers:
         for it in lay.items:
+            if isinstance(it, Line) and it.blocks_sight:
+                obj_los.append([xy(p) for p in line_widths(m, it)[0]])
             if not isinstance(it, Obj) or it.cls not in m.classes:
                 continue
             k = m.classes[it.cls]

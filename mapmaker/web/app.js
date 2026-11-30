@@ -562,6 +562,8 @@ function renderInspector() {
   if (el.tagName === 'line') {
     button(box, 'Fade ends', () => editSel(e => setAttrs(e, { fade: e.getAttribute('fade') === 'true' ? null : 'true' })))
       .classList.toggle('active', el.getAttribute('fade') === 'true');
+    checkbox(box, ' blocks_sight', el.getAttribute('blocks_sight') === 'true',
+      on => editSel(e => setAttrs(e, { blocks_sight: on ? 'true' : null })));
   }
   if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
