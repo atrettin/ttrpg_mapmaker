@@ -2,7 +2,7 @@
   <include src="library.xml" />
   <base locked="true">
     <background color="#1b1b1b" />
-    <room id="booth" floor="tiles" wall="brick" points="1,1 11,1 11,8 1,8" desc="Projection booth above the lobby." />
+    <room id="booth" floor="tiles" wall="brick" points="1,1 11,1 11,8 1,8" desc="Projection booth above the back of the hall; its window looks over the audience at the screen." />
   </base>
   <layer id="decor" name="Decor">
     <line id="booth-stairs" material="stairs" points="2.5,6.5 8.5,6.5" width="1" link="main.map.xml#lobby-stairs" desc="Top of the stairs down to the lobby." />

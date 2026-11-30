@@ -45,7 +45,7 @@ def test_example_is_clean():
 def test_link_errors(tmp_path):
     mp = copy_example(tmp_path)
     edit(mp, 'link="booth.map.xml#booth-stairs"', 'link="booth.map.xml#ghost"')
-    edit(mp, 'class="lamp" x="22.5"', 'class="lamp" link="nope.map.xml" x="22.5"')
+    edit(mp, 'class="lamp" x="1.8"', 'class="lamp" link="nope.map.xml" x="1.8"')
     edit(mp, 'text="Lobby"', 'text="Lobby" link="library.xml"')
     _, r = load(mp)
     msg = "\n".join(r.errors)
@@ -73,7 +73,7 @@ def test_broken_ref_and_missing_desc(tmp_path):
 
 def test_future_features_are_rejected_not_ignored(tmp_path):
     mp = copy_example(tmp_path)
-    edit(mp, 'class="lamp" x="22.5"', 'class="lamp" width="3" x="22.5"')
+    edit(mp, 'class="lamp" x="1.8"', 'class="lamp" width="3" x="1.8"')
     edit(mp, 'version="1"', 'version="2"')
     _, r = load(mp)
     assert any("not supported yet" in e and "width" in e for e in r.errors)
@@ -95,8 +95,8 @@ def test_walls_face_inward_regardless_of_winding(tmp_path):
 
 def test_door_cuts_both_rooms():
     m, _ = load(EX / "main.map.xml")
-    on_x21 = [(a, b) for r, a, b, *_ in wall_segments(m) if a[0] == b[0] == 21]
-    assert not any(min(a[1], b[1]) < 9 < max(a[1], b[1]) for a, b in on_x21)
+    on_y17 = [(a, b) for r, a, b, *_ in wall_segments(m) if a[1] == b[1] == 17]
+    assert not any(min(a[0], b[0]) < x < max(a[0], b[0]) for a, b in on_y17 for x in (4.5, 17.5))
 
 
 def test_mitres_meet_at_the_offset_corner():
@@ -112,17 +112,17 @@ def test_smooth_room_and_door_check(tmp_path):
     mp = copy_example(tmp_path)
     edit(mp, 'id="lobby" ', 'id="lobby" smooth="true" ')
     m, r = load(mp)
-    assert sum("door must lie on a straight edge" in e for e in r.errors) == 2  # hall-door and entrance
+    assert sum("door must lie on a straight edge" in e for e in r.errors) == 3  # both hall doors and the entrance
     lobby_end = 'desc="Lobby with ticket counter." />'
-    straight = 'desc="Lobby with ticket counter."><edge i="1" smooth="false"/><edge i="3" smooth="false"/></room>'
+    straight = 'desc="Lobby with ticket counter."><edge i="0" smooth="false"/><edge i="2" smooth="false"/></room>'
     edit(mp, lobby_end, straight)
     m, r = load(mp)
     assert r.errors == []  # doors on straight edges of a smooth room
     lobby = next(rm for rm in m.rooms if rm.id == "lobby")
-    assert (31.0, 8.0) in {s[2] for s in wall_segments(m) if s[0] is lobby}  # the entrance cuts the straight wall
+    assert (12.0, 25.0) in {s[2] for s in wall_segments(m) if s[0] is lobby}  # the entrance cuts the straight wall
     edit(mp, straight, lobby_end)
-    edit(mp, '<door id="hall-door" kind="door" from="21,8" to="21,10" />', "")
-    edit(mp, '<door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance." />', "")
+    for door in re.findall(r"<door [^>]*/>", mp.read_text()):
+        edit(mp, door, "")
     m, r = load(mp)
     assert r.errors == []
     lobby = next(rm for rm in m.rooms if rm.id == "lobby")
@@ -146,11 +146,11 @@ def test_wall_surface_default_override_and_edges(tmp_path):
     mp = copy_example(tmp_path)
     text, m, _ = svg(mp)
     hall = m.rooms[0]
-    assert len(surfaces(text, "plaster", hall.idx)) == 5  # material default on all 4 edges; the door splits one
+    assert len(surfaces(text, "plaster", hall.idx)) == 6  # material default on all 4 edges; two doors split one
     edit(mp, 'id="hall" ', 'id="hall" surface="" ')
     text, m, r = svg(mp)
     assert r.errors == [] and surfaces(text, "plaster", m.rooms[0].idx) == []
-    edit(mp, 'id="hall" surface="" ', 'id="hall" surface="curtain" edges="0 2" ')
+    edit(mp, 'id="hall" surface="" ', 'id="hall" surface="curtain" edges="0 1" ')
     text, m, r = svg(mp)
     assert r.errors == [] and len(surfaces(text, "curtain", m.rooms[0].idx)) == 2
     # surfaces come after all cores, so a neighbour's core never covers them
@@ -161,8 +161,8 @@ def test_area_edge_surface(tmp_path):
     mp = copy_example(tmp_path)
     edit(
         mp,
-        '<area material="rug" points="24,8 28,8 28,12 24,12"',
-        '<area material="rug" points="24,8 28,8 28,12 24,12" surface="curtain" edges="1,3"',
+        '<area material="rug" points="8,20 12,20 12,24 8,24"',
+        '<area material="rug" points="8,20 12,20 12,24 8,24" surface="curtain" edges="1,3"',
     )
     edit(mp, 'surface="tassel" edges="1,3"', "")  # in case the example already has tassels
     text, m, r = svg(mp)
@@ -176,10 +176,10 @@ def test_area_blend(tmp_path):
     text, m, r = svg(mp)
     rug = m.layers[0].items[0]
     assert r.errors == [] and rug.blend == 0.5
-    assert f'<mask id="blend-{rug.idx}" maskUnits="userSpaceOnUse" x="23" y="7"' in text
+    assert f'<mask id="blend-{rug.idx}" maskUnits="userSpaceOnUse" x="7" y="19"' in text
     assert 'stdDeviation="0.25"' in text and f'mask="url(#blend-{rug.idx})"' in text
     assert len(surfaces(text, "tassel", rug.idx)) == 2  # the edge surface is drawn, unmasked
-    px = lambda mm: Image.open(BytesIO(render_png(mm))).convert("RGB").getpixel((2400, 1000))  # rug's left outline
+    px = lambda mm: Image.open(BytesIO(render_png(mm))).convert("RGB").getpixel((800, 2200))  # rug's left outline
     assert px(m) != px(load(EX / "main.map.xml")[0])  # resvg applies the mask: the outline is half faded
     for bad in ("-1", "nan", "soft"):
         edit(mp, find(r'blend="[^"]*"', mp.read_text()).group(0), f'blend="{bad}"')
@@ -284,19 +284,19 @@ def test_any_material_anywhere(tmp_path):
 def test_render_png_size():
     m, _ = load(EX / "main.map.xml")
     im = Image.open(BytesIO(render_png(m)))
-    assert im.size == (3500, 1800)
+    assert im.size == (2200, 2800)
 
 
 def test_dd2vtt():
     m, _ = load(EX / "main.map.xml")
     d = json.loads(json.dumps(to_dd2vtt(m)))
     assert d["resolution"]["pixels_per_grid"] == 100
-    assert len(d["portals"]) == 1  # the opening is not a portal
+    assert len(d["portals"]) == 2  # two doors; the opening is not a portal
     from mapmaker.lighting import lights
 
     assert len(d["lights"]) == len(lights(m)) > 0 and d["lights"][0]["color"] == "ffffcc88"
-    # hall: 3 whole edges + right edge split by the door; lobby: 2 whole edges + left (door) and right (opening) split
-    assert len(d["line_of_sight"]) == (3 + 2) + (2 + 2 + 2)
+    # hall: 3 whole edges + bottom split by two doors; lobby: 2 whole edges + top (two doors) and bottom (opening) split
+    assert len(d["line_of_sight"]) == (3 + 3) + (2 + 3 + 2)
 
 
 def test_canonical_keeps_comments_and_indents():
@@ -369,9 +369,9 @@ def test_ambient_per_room_and_background(tmp_path):
     edit(mp, 'lit="true"', 'lit="true" ambient="0.2"')
     m, _ = load(mp)
     at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
-    assert at(m, 25, 9) == [0.9] and at(m, 10, 9) == [0.5] and at(m, 33, 9) == [0.2]
+    assert at(m, 11, 21) == [0.9] and at(m, 10, 9) == [0.5] and at(m, 11, 27) == [0.2]
     edit(mp, 'ambient="0.9"', 'ambient="1"')
-    assert at(load(mp)[0], 25, 9) == []  # full light: no darkness there
+    assert at(load(mp)[0], 11, 21) == []  # full light: no darkness there
     edit(mp, 'ambient="0.5"', 'ambient="-1"')
     assert any("ambient" in e for e in load(mp)[1].errors)
 

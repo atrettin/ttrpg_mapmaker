@@ -70,6 +70,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
   `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
 - A `<stairs>` element with up/down direction.
+- **Texture offsets**: 2D tiles align to the map origin, so moving an area (the cinema rug) leaves the pattern in
+  place and the area cuts through the middle of a tile. Needs a per-area (or per-material) pattern offset.
 - **Surface thickness**: a thickness setting for surfaces, per path (`<line>`), with a per-edge override (`<edge i>`).
 - **Hex grid.**
 

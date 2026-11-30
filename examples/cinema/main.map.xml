@@ -1,19 +1,20 @@
-<map version="1" name="Cinema" width="35" height="18" ppc="100" ambient="0.4" ao="0.5">
+<map version="1" name="Cinema" width="22" height="28" ppc="100" ambient="0.4" ao="0.5">
   <include src="library.xml" />
-  <base>
+  <base locked="true">
     <background color="#1b1b1b" material="concrete" lit="true" ambient="0.35" />
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" ambient="0.5" desc="Main screening hall." />
-    <room id="lobby" floor="tiles" wall="brick" points="21,5 31,5 31,13 21,13" ambient="0.95" desc="Lobby with ticket counter." />
-    <door id="hall-door" kind="door" from="21,8" to="21,10" />
-    <door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance." />
+    <room id="lobby" floor="tiles" wall="brick" points="1,17 21,17 21,25 1,25" ambient="0.95" desc="Lobby with ticket counter." />
+    <door id="hall-door" kind="door" from="3.5,17" to="5.5,17" desc="Back entrance to the hall, left." />
+    <door id="hall-door-right" kind="door" from="16.5,17" to="18.5,17" desc="Back entrance to the hall, right." />
+    <door id="entrance" kind="opening" from="10,25" to="12,25" desc="Street entrance." />
   </base>
   <layer id="decor" name="Decor">
-    <area material="rug" points="24,8 28,8 28,12 24,12" surface="tassel" edges="1,3" />
+    <area material="rug" points="8,20 12,20 12,24 8,24" surface="tassel" edges="1,3" />
     <line material="curtain" points="5,2.8 17,2.8" flip="true" blocks_sight="true" desc="Curtain in front of the screen, front faces the audience." />
     <line material="stairs" points="11,5.5 11,15.5" surface="aislelight" desc="Centre aisle, rising from the front row to the back." />
     <line material="stairs" points="4.5,5.5 4.5,15.5" width="1.5" surface="aislelight" desc="Left aisle." />
     <line material="stairs" points="17.5,5.5 17.5,15.5" width="1.5" surface="aislelight" desc="Right aisle." />
-    <line id="lobby-stairs" material="stairs" points="23.5,6 29.5,6" width="1" link="booth.map.xml#booth-stairs" desc="Stairs up to the projection booth." />
+    <line id="lobby-stairs" material="stairs" points="8,18 14,18" width="1" link="booth.map.xml#booth-stairs" desc="Stairs up to the projection booth above the back of the hall." />
   </layer>
   <layer id="furniture" name="Furniture">
     <obj id="trapdoor" class="trapdoor" x="13.5" y="1.7" link="grotto.map.xml#grotto-ladder" desc="Hidden trap door behind the screen, down to the grotto." />
@@ -58,15 +59,13 @@
     <obj class="chair" x="13.5" y="14.5" rot="180" />
     <obj class="chair" x="14.5" y="14.5" rot="180" />
     <obj class="chair" x="15.5" y="14.5" rot="180" />
-    <obj class="lamp" x="22.5" y="5.8" />
-    <obj class="lamp" x="30.2" y="12.2" />
-    <obj class="lantern" x="33" y="6" desc="Street lantern by the entrance." />
-    <obj class="lantern" x="33" y="12" desc="Street lantern by the entrance." />
-    <obj class="lantern" x="26" y="2.8" desc="Lantern over the side yard behind the lobby." />
-    <obj class="lantern" x="26" y="15.2" desc="Lantern over the side yard in front of the lobby." />
+    <obj class="lamp" x="1.8" y="17.8" />
+    <obj class="lamp" x="20.2" y="24.2" />
+    <obj class="lantern" x="8" y="26.2" desc="Street lantern by the entrance." />
+    <obj class="lantern" x="14" y="26.2" desc="Street lantern by the entrance." />
   </layer>
   <layer id="gm" name="GM notes" gm="true">
-    <label x="26" y="12" text="Lobby" size="0.6" />
+    <label x="4" y="23.5" text="Lobby" size="0.6" />
     <obj class="torch" x="1.5" y="4.5" rot="270" />
     <obj class="torch" x="20.5" y="4.5" rot="90" />
     <obj class="torch" x="20.5" y="15.5" rot="90" />
