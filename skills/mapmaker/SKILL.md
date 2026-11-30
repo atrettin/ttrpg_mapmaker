@@ -79,8 +79,13 @@ Library definitions:
 ### Rules worth knowing
 - **Rooms**: each `<room>` polygon gets a floor fill and walls along all of its edges. Walls automatically face
   *into* the room (the top edge of a 1D image is its "front"); `flip="true"` on a room makes them face out. Overlapping
-  rooms are **not** merged: draw an L-shape as one polygon. Two rooms sharing an edge both draw that wall, and each
-  gets its own surface on its side.
+  rooms are **not** merged unless they share a group: draw an L-shape as one polygon. Two rooms sharing an edge both
+  draw that wall, and each gets its own surface on its side.
+- **Merged rooms**: rooms with the same `merge="<group>"` (any name) get walls only on the outline of their union,
+  so they read as one space with several floors: cave halls, a hall with a carpeted dais. Let them overlap. Each wall
+  piece keeps its own room's wall, surface and `edges`; holes (pillars, abysses) work as usual. Later rooms lie on
+  top where they overlap. `blend="<cells>"` on a merged room fades its floor into the group's earlier rooms across
+  the seam (outer walls stay hard); `blend` without `merge` is an error.
 - **Wall = core + surface.** The wall material is the body (e.g. bare brick, centred on the edge). Its `surface`
   attribute names a thin 1d material (plaster, wood panelling) drawn over the core's room-facing side. Corners are
   mitred. A room can override it: `surface="wood"`, or `surface=""` for bare walls.
@@ -131,7 +136,7 @@ Library definitions:
 - Writing the whole file is fine; the GUI reloads after any change and recovers on its next poll if it caught a half-written file.
 - `variant="N"` on an `<obj>` pins a specific variant (0-based). Optional: `scale`, `flip="true"` (mirror), `id`.
 - **Not supported yet** (check rejects them): `extends` other than `object`, `<param>`, `if=`, area/line inside a class,
-  `merge=` on rooms, unknown `<obj>` attributes. Don't invent attributes. Unknown elements are ignored with a warning.
+  unknown `<obj>` attributes. Don't invent attributes. Unknown elements are ignored with a warning.
 
 ## CLI
 ```

@@ -138,6 +138,8 @@ class Room:
     edges: set[int] | None = None  # edges that get the surface (edge i: point i -> i+1); None = all
     smooth: bool = False  # a Catmull-Rom curve through the points (render.shape)
     holes: list[Hole] = field(default_factory=list)
+    merge: str | None = None  # rooms sharing a merge group get walls only on the outline of their union
+    blend: float = 0.0  # merged rooms: fade this floor into the group's earlier rooms over this many cells
 
 
 @dataclass
@@ -531,6 +533,13 @@ def load(path: str | Path) -> tuple[Map, Report]:
     def surface(el):
         return need_mat(el, "surface", "1d", True) if el.get("surface") else el.get("surface")
 
+    def blend(el):
+        v = ctx.num(el, "blend", 0.0)
+        if not 0 <= v < float("inf"):  # also rejects nan
+            ctx.err(el, f"'blend' must be a non-negative number, got {el.get('blend')!r}")
+            return 0.0
+        return v
+
     door_els = []
     for el in root:
         if not isinstance(el.tag, str) or el.tag in ("include", "materials", "classes"):
@@ -544,11 +553,12 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     m.background_color = c.get("color", "#000000")
                     m.background_material = need_mat(c, "material", "2d", optional=True)
                 elif c.tag == "room":
-                    if "merge" in c.attrib:
-                        ctx.err(c, "merge=... is not supported yet")
                     room = Room(idx[c], c.get("id", ""), need_mat(c, "floor", "2d", True),
                                 need_mat(c, "wall", "1d", True), ctx.points(c, minimum=3),
-                                ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c), ctx.bool(c, "smooth"))
+                                ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c), ctx.bool(c, "smooth"),
+                                merge=c.get("merge") or None, blend=blend(c))
+                    if room.blend and not room.merge:
+                        ctx.err(c, "'blend' on a room needs merge= (it fades into the merged rooms beneath it)")
                     m.rooms.append(room)
                     for h in c:
                         if not isinstance(h.tag, str):
@@ -585,12 +595,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     continue
                 claim(c)
                 if c.tag == "area":
-                    blend = ctx.num(c, "blend", 0.0)
-                    if not 0 <= blend < float("inf"):  # also rejects nan
-                        ctx.err(c, f"'blend' must be a non-negative number, got {c.get('blend')!r}")
-                        blend = 0.0
                     lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3),
-                                          surface(c) or None, edges(c), blend, ctx.bool(c, "smooth")))
+                                          surface(c) or None, edges(c), blend(c), ctx.bool(c, "smooth")))
                 elif c.tag == "line":
                     width = ctx.num(c, "width", 0.0) or None
                     if width is not None and width < 0:

@@ -14,6 +14,9 @@
     <material id="dirtpath" src="assets/dirtpath.png" tile="1d" thickness="1.2" size="2" desc="Packed earth path with pebbles and soft edges, for a line along a trail; set width= or per-point widths to taper it." />
     <material id="water" src="assets/water.png" tile="2d" size="3" desc="Shallow blue-green translucent water with ripples; use as an area, ideally with blend=." />
     <material id="cliff" src="assets/cliff.png" tile="1d" thickness="0.5" size="2" desc="Dark crumbling cliff rim; the top edge is the drop. Use as the surface of an abyss hole (wall=&quot;&quot;)." />
+    <material id="gravel" src="assets/gravel.png" tile="2d" size="3" desc="Loose grey-brown gravel and pebbles on packed grit." />
+    <material id="slate" src="assets/slate.png" tile="2d" size="3" desc="Dark wet slate plates with fine cracks, glistening with seep water." />
+    <material id="moss" src="assets/moss.png" tile="2d" size="3" desc="Damp moss cushions over dark soil." />
   </materials>
   <classes>
     <class id="chair" blocks_movement="true" desc="Cinema seat with armrests, 1x1 cell. Its front (the side you face when seated) points +y (down) at rot=0; use rot=180 to face a screen above.">

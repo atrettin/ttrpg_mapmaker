@@ -37,14 +37,17 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   follow the edges, smooth lines taper along the curve. Width handles on each vertex in the GUI.
 - The cinema has a trap door down to a cave grotto (grotto.map.xml) showing curves, holes, tapering paths, blending
   and lights.
+- Room merging: rooms with the same `merge="<group>"` get walls only on the outline of their union (holes included;
+  each wall piece keeps its own room's wall, surface and `edges`). `blend` on a merged room fades its floor into the
+  group's earlier rooms; outer walls stay hard. Booleans come from shapely (new dependency); `mapmaker/geometry.py`
+  converts point lists to shapely and maps result edges back to the input edges. The grotto is now four merged halls
+  with cavefloor, gravel, slate and moss floors.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
 with "not supported yet", so turning them on later doesn't change existing files.
 
 ### Schema and model
-- **Room merging** (*reserved*: `merge="<group>"` on `<room>`): walls only on the union outline of a group.
-  Needs polygon booleans.
 - **Composite / parametric classes** (*reserved*): `extends="scalable"` (and `polygon`), `<param>`, `if="…"`,
   `<area>`/`<line>` inside a class, class parameters as `<obj>` attributes. See PLAN.md, "Class model".
 - A `<stairs>` element with up/down direction.
@@ -58,6 +61,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Light outside rooms**: light falls only on room floors, so outdoor lights next to a building and bridges
   over an abyss stay dark.
 - **PDF print.**
+- **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 
 ### GUI
 - **Class editor for composite classes**: draw them on the canvas in local space (needs composite classes first).
@@ -66,6 +70,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Edge picking**: click an edge of a room or area to toggle its surface (`edges` is a text field for now).
 - **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.
 - **Multi-select, copy/paste.**
+- **Z-order buttons** (Forward, Backward, Front, Back) to reorder any element within its layer, rooms in `<base>`
+  too. Overlap follows document order only for now, which also decides which merged room lies on top.
 - **Native window shell** (it's a browser tab for now).
 
 ### Tooling
@@ -89,6 +95,12 @@ Simplifications that work for now; revisit if they cause trouble.
   overlap each other or cross the room's outline between vertices ([model.py](../mapmaker/model.py)).
 - Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
   ([render.py](../mapmaker/render.py)).
+- A hole cuts only its own room's floor: in a merge group, another room's floor still shows through it.
+- A door on the seam between two merged rooms (no wall there) is not detected by `check`.
+- Where a merged room's wall hands over to another room's wall at a convex union corner, both wall surfaces end
+  square instead of mitred, leaving a ~2 px wedge of wall core at 80 ppc. Fix: pass one `edges` set for the whole
+  ring to `_edge_surfaces` ([render.py](../mapmaker/render.py)).
+- Blended merged rooms make the PNG raster noticeably slower (grotto: ~5 s → ~6.3 s); the SVG itself stays fast.
 - Maps must sit directly in the project folder (no subfolders) for the switcher and links to find them.
 - Links are GUI/agent-only: Universal VTT has no way to link maps, so exports drop them.
 - Undoing an edit made on another map first switches to that map.

@@ -10,10 +10,14 @@ from pathlib import Path
 
 from PIL import Image
 
-from .model import Area, Label, Line, Map, Obj, room_surface
+import shapely
+
+from . import geometry
+from .model import Area, Hole, Label, Line, Map, Obj, room_surface
 
 EPS = 1e-6
 DOOR_THICKNESS = 0.2
+EVENODD_CLIP, BLACK_EVENODD = 'clip-rule="evenodd"', 'fill="#000" fill-rule="evenodd"'
 MITRE_LIMIT = 4.0  # shortcut: very sharp corners get their mitre clipped
 
 
@@ -129,28 +133,73 @@ def walled(m: Map):
     return m.rooms + [h for r in m.rooms for h in r.holes if h.wall != ""]
 
 
+def merge_groups(m: Map) -> dict[str, list]:
+    """merge name -> its drawable rooms, in map order."""
+    groups = {}
+    for r in m.rooms:
+        if r.merge and len(r.points) >= 3:
+            groups.setdefault(r.merge, []).append(r)
+    return groups
+
+
+@lru_cache(maxsize=64)
+def _union_rings(floors):
+    """floors: ((outline, (hole, ...)), ...) as point tuples. The union's rings, each edge tagged (floor index,
+    ring index (0 = outline, k = hole k-1), edge index)."""
+    union = shapely.union_all([geometry.polygon(o, hs) for o, hs in floors], grid_size=geometry.GRID)
+    sources = [s for f, (o, hs) in enumerate(floors) for k, ring in enumerate((o, *hs))
+               for s in geometry.edges(lambda i, f=f, k=k: (f, k, i), list(ring))]
+    return [(ring, geometry.tag_edges(ring, sources)) for ring in geometry.rings(union)]
+
+
+def wall_rings(m: Map):
+    """(pts, srcs, flips) per closed wall ring: srcs[j] = (element, edge index in shape(element)) that ring edge j
+    belongs to, or None where there is no wall (an abyss in a merged room); flips[j] as in wall_segments.
+    A merge group is one set of rings: the outline of the union of its floors."""
+    for members in merge_groups(m).values():
+        holes = [[h for h in rm.holes if len(h.points) >= 3] for rm in members]
+        floors = tuple((tuple(map(tuple, shape(rm))), tuple(tuple(map(tuple, shape(h))) for h in hs))
+                       for rm, hs in zip(members, holes))
+        for pts, tags in _union_rings(floors):
+            # every ring has the floor on the same side (see geometry.rings): walls face it unless flipped
+            els = [members[f] if k == 0 else holes[f][k - 1] for f, k, _ in tags]
+            srcs = [None if el.wall == "" else (el, i) for el, (_, _, i) in zip(els, tags)]
+            yield pts, srcs, [el.flip == isinstance(el, Hole) for el in els]
+    merged = {id(x) for r in m.rooms if r.merge for x in (r, *r.holes)}
+    for el in walled(m):
+        if id(el) in merged:
+            continue
+        pts = shape(el)
+        if len(pts) >= 3:
+            flipped = (signed_area(pts) > 0) != el.flip
+            yield pts, [(el, i) for i in range(len(pts))], [flipped] * len(pts)
+
+
+def ring_segments(m: Map, pts, srcs, flips):
+    """wall_segments for one ring from wall_rings."""
+    mit = mitres(pts, True)
+    for i, (p, q) in enumerate(zip(pts, pts[1:] + pts[:1])):
+        if srcs[i] is None:
+            continue
+        parts, length = _cut(p, q, m.doors)
+        for t0, t1 in parts:
+            a = (p[0] + (q[0] - p[0]) * t0 / length, p[1] + (q[1] - p[1]) * t0 / length)
+            b = (p[0] + (q[0] - p[0]) * t1 / length, p[1] + (q[1] - p[1]) * t1 / length)
+            yield (srcs[i][0], a, b, t0 < EPS, t1 > length - EPS, flips[i], i,
+                   mit[i][1], mit[(i + 1) % len(pts)][0])
+
+
 def wall_segments(m: Map):
     """Yield (room, start, end, at_start_vertex, at_end_vertex, flipped, edge, k_start, k_end) for every wall piece
-    after door cuts. Edge i runs from point i to point i+1; k_start/k_end are the mitre factors (see `mitres`), only
-    meaningful at a real vertex (door cuts get square ends).
+    after door cuts. Edge i of its ring (see wall_rings) runs from point i to point i+1; k_start/k_end are the mitre
+    factors (see `mitres`), only meaningful at a real vertex (door cuts get square ends).
 
     flipped=False means the image's top edge (its front) faces left of travel; walls are oriented so the
     front faces into the room (or out of it with room flip=true). `room` may be a Hole (a pillar), whose walls face
     out of the hole.
     """
-    for room in walled(m):
-        pts = shape(room)
-        if len(pts) < 3:
-            continue
-        flipped = (signed_area(pts) > 0) != room.flip
-        mit = mitres(pts, True)
-        for i, (p, q) in enumerate(zip(pts, pts[1:] + pts[:1])):
-            parts, length = _cut(p, q, m.doors)
-            for t0, t1 in parts:
-                a = (p[0] + (q[0] - p[0]) * t0 / length, p[1] + (q[1] - p[1]) * t0 / length)
-                b = (p[0] + (q[0] - p[0]) * t1 / length, p[1] + (q[1] - p[1]) * t1 / length)
-                yield (room, a, b, t0 < EPS, t1 > length - EPS, flipped, i,
-                       mit[i][1], mit[(i + 1) % len(pts)][0])
+    for ring in wall_rings(m):
+        yield from ring_segments(m, *ring)
 
 
 def _f(v: float) -> str:
@@ -159,6 +208,20 @@ def _f(v: float) -> str:
 
 def _pts(pts) -> str:
     return " ".join(f"{_f(x)},{_f(y)}" for x, y in pts)
+
+
+def _region(pts, pad) -> str:
+    """x/y/width/height attributes of the bounding box of pts, grown by pad."""
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return (f'x="{_f(min(xs) - pad)}" y="{_f(min(ys) - pad)}" '
+            f'width="{_f(max(xs) - min(xs) + 2 * pad)}" height="{_f(max(ys) - min(ys) + 2 * pad)}"')
+
+
+def _blur_mask(mid, reg, blend, body) -> str:
+    """<defs> with mask `mid` over region `reg` (see _region): the SVG `body`, blurred so edges fade over ~blend."""
+    return (f'<defs><filter id="{mid}-f" filterUnits="userSpaceOnUse" {reg}>'
+            f'<feGaussianBlur stdDeviation="{_f(blend / 2)}"/></filter>'
+            f'<mask id="{mid}" maskUnits="userSpaceOnUse" {reg}><g filter="url(#{mid}-f)">{body}</g></mask></defs>')
 
 
 def _band(a, b, y0, y1, start, end, fill, idx_attr="", offset=0.0, th=None, yb=None):
@@ -293,10 +356,32 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         out.append(f'<rect width="{_f(w)}" height="{_f(h)}" fill="{fill(m.background_material)}"/>')
 
     # floors, then walls on top, then doors
+    groups = merge_groups(m)
+    floor_paths = lambda rooms, paint: "".join(f'<path d="{floor_d(x)}" {paint}/>' for x in rooms)
     for r in m.rooms:
         if len(r.points) >= 3:
             holes = [ho for ho in r.holes if len(ho.points) >= 3]
-            out.append(f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{fill(r.floor) or "#c8c2b4"}"/>')
+            f = fill(r.floor) or "#c8c2b4"
+            group = groups.get(r.merge, [r])
+            k = group.index(r)
+            under = max((x.blend for x in group[k + 1:]), default=0)
+            if under:  # reach a little under later rooms that blend, so their fade never shows the background
+                cid = f"under-{r.idx}"
+                out.append(f'<defs><clipPath id="{cid}">{floor_paths(group[k + 1:], EVENODD_CLIP)}'
+                           f'</clipPath></defs><path d="{floor_d(r)}" fill="none" stroke="{f}" '
+                           f'stroke-width="{_f(2 * under)}" stroke-linejoin="round" pointer-events="none" '
+                           f'clip-path="url(#{cid})"/>')
+            if r.blend:  # fade into the earlier rooms of the group only: its outer walls stay hard
+                mid, reg = f"rblend-{r.idx}", _region(shape(r), 2 * r.blend)
+                body = (f'<rect {reg} fill="#fff"/>{floor_paths(group[:k], BLACK_EVENODD)}'
+                        f'<path d="{floor_d(r)}" fill="#fff" fill-rule="evenodd"/>')
+                out.append(f'{_blur_mask(mid, reg, r.blend, body)}<defs><clipPath id="{mid}-c">'
+                           f'{floor_paths(group, EVENODD_CLIP)}</clipPath></defs>'
+                           f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}" stroke="{f}" '
+                           f'stroke-width="{_f(2 * r.blend)}" stroke-linejoin="round" pointer-events="visibleFill" '
+                           f'mask="url(#{mid})" clip-path="url(#{mid}-c)"/>')
+            else:
+                out.append(f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}"/>')
             for ho in holes:
                 pts = shape(ho)
                 if editor:  # clickable even without a wall; objects drawn above still get their clicks first
@@ -307,8 +392,9 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                     out += _edge_surfaces(pts, shape_edges(ho), -inward * smat.thickness, 0, 0,
                                           fill(ho.surface, inward > 0), di(ho.idx))
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
-    segs = list(wall_segments(m))
-    for r, a, b, va, vb, flipped, _, ka, kb in segs:
+    rings = list(wall_rings(m))
+    ring_segs = [list(ring_segments(m, *ring)) for ring in rings]
+    for r, a, b, va, vb, flipped, _, ka, kb in (seg for segs in ring_segs for seg in segs):
         mat = m.materials.get(r.wall) if r.wall else None
         if mat and mat.src:
             y0, y1 = -mat.thickness / 2, mat.thickness / 2
@@ -317,20 +403,22 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         elif r.wall is None:
             out.append(f'<line{di(r.idx)} x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" '
                        f'stroke="#222" stroke-width="0.15" stroke-linecap="square"/>')
-    for r in walled(m):
-        wall, sid = m.materials.get(r.wall) if r.wall else None, room_surface(m, r)
-        smat = m.materials.get(sid) if sid else None
-        if not (wall and wall.src and smat and smat.src):
-            continue
-        pieces = {}
-        for sr, a, b, va, vb, flipped, i, *_ in segs:
-            if sr is r:
-                pieces.setdefault(i, []).append((a, b, va, vb))
-        pts = shape(r)
-        flipped = (signed_area(pts) > 0) != r.flip
-        face = (1 if flipped else -1) * wall.thickness / 2  # the side the wall's front faces (local y)
-        back = face - (1 if flipped else -1) * smat.thickness  # the surface lies over the inner part of the core
-        out += _edge_surfaces(pts, shape_edges(r), back, face, face, fill(sid, flipped), di(r.idx), pieces)
+    for (pts, srcs, flips), segs in zip(rings, ring_segs):
+        for r in {id(src[0]): src[0] for src in srcs if src}.values():  # each element with edges on this ring
+            wall, sid = m.materials.get(r.wall) if r.wall else None, room_surface(m, r)
+            smat = m.materials.get(sid) if sid else None
+            if not (wall and wall.src and smat and smat.src):
+                continue
+            pieces = {}
+            for sr, a, b, va, vb, _, i, *_ in segs:
+                if sr is r:
+                    pieces.setdefault(i, []).append((a, b, va, vb))
+            own = shape_edges(r)
+            edges = {j for j, src in enumerate(srcs) if src and src[0] is r and (own is None or src[1] in own)}
+            flipped = flips[next(j for j, src in enumerate(srcs) if src and src[0] is r)]
+            face = (1 if flipped else -1) * wall.thickness / 2  # the side the wall's front faces (local y)
+            back = face - (1 if flipped else -1) * smat.thickness  # the surface lies over the inner part of the core
+            out += _edge_surfaces(pts, edges, back, face, face, fill(sid, flipped), di(r.idx), pieces)
     for d in m.doors:
         if d.kind == "door":
             t = DOOR_THICKNESS
@@ -351,15 +439,8 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 f, pts = fill(it.material), shape(it)
                 if f and len(pts) >= 3:
                     if it.blend > 0:  # grow the polygon by blend, then fade it out across the edge with a blurred mask
-                        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-                        pad, mid = 2 * it.blend, f"blend-{it.idx}"
-                        reg = (f'x="{_f(min(xs) - pad)}" y="{_f(min(ys) - pad)}" '
-                               f'width="{_f(max(xs) - min(xs) + 2 * pad)}" height="{_f(max(ys) - min(ys) + 2 * pad)}"')
-                        out.append(f'<defs><filter id="{mid}-f" filterUnits="userSpaceOnUse" {reg}>'
-                                   f'<feGaussianBlur stdDeviation="{_f(it.blend / 2)}"/></filter>'
-                                   f'<mask id="{mid}" maskUnits="userSpaceOnUse" {reg}>'
-                                   f'<polygon points="{_pts(pts)}" fill="#fff" filter="url(#{mid}-f)"/>'
-                                   f'</mask></defs>')
+                        mid, reg = f"blend-{it.idx}", _region(pts, 2 * it.blend)
+                        out.append(_blur_mask(mid, reg, it.blend, f'<polygon points="{_pts(pts)}" fill="#fff"/>'))
                         out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}" stroke="{f}" '
                                    f'stroke-width="{_f(2 * it.blend)}" stroke-linejoin="round" pointer-events="visibleFill" mask="url(#{mid})"/>')
                     else:

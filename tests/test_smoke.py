@@ -61,11 +61,9 @@ def test_broken_ref_and_missing_desc(tmp_path):
 
 def test_future_features_are_rejected_not_ignored(tmp_path):
     mp = copy_example(tmp_path)
-    edit(mp, 'id="hall" ', 'id="hall" merge="a" ')
     edit(mp, 'class="lamp" x="22.5"', 'class="lamp" width="3" x="22.5"')
     edit(mp, 'version="1"', 'version="2"')
     _, r = load(mp)
-    assert any("merge" in e for e in r.errors)
     assert any("not supported yet" in e and "width" in e for e in r.errors)
     assert any("version" in e for e in r.errors)
 
@@ -338,3 +336,37 @@ def test_light_falls_only_on_floor():
     floor = re.search(r'<clipPath id="lfloor">(.*?)</clipPath>', svg).group(1)
     assert floor.count("<path") == len(m.rooms) and 'clip-rule="evenodd"' in floor  # outer rings minus holes
     assert svg.count('<g clip-path="url(#lfloor)">') == 2  # the mask's light cut-outs and the glow
+
+
+def test_grotto_halls_are_merged_rooms():
+    m, _ = load(EX / "grotto.map.xml")
+    assert [r.merge for r in m.rooms] == ["grotto"] * 4 and len({r.floor for r in m.rooms}) == 4
+    pillar = next(h for r in m.rooms for h in r.holes if h.id == "pillar")
+    assert any(s[0] is pillar for s in wall_segments(m))  # a pillar in a merged room keeps its wall
+
+
+MERGED = """<map version="1" name="M" width="12" height="8" ppc="10">
+  <include src="library.xml"/>
+  <base>
+    <room id="a" floor="tiles" wall="brick" merge="g" points="1,1 6,1 6,5 1,5"/>
+    <room id="b" floor="carpet" wall="brick" merge="g" blend="0.5" points="4,2 10,2 10,7 4,7"/>
+  </base>
+</map>
+"""
+
+
+def test_merged_rooms_wall_only_the_union(tmp_path):
+    mp = copy_example(tmp_path).with_name("merged.map.xml")
+    mp.write_text(MERGED)
+    m, r = load(mp)
+    assert r.errors == []
+    segs = list(wall_segments(m))
+    mid = lambda a, b: ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    strictly_in = lambda p, x0, y0, x1, y1: x0 < p[0] < x1 and y0 < p[1] < y1
+    assert not any(strictly_in(mid(a, b), 4, 2, 6, 5) for _, a, b, *_ in segs)  # no wall inside the overlap
+    assert len(segs) == 8 and all(s[5] for s in segs)  # the union's 8 edges, all facing the floor like a plain room
+    assert {s[0].id for s in segs} == {"a", "b"}  # each piece keeps its own room (wall, surface)
+    text = render_svg(m, lambda p: p.name)
+    assert 'mask="url(#rblend-' in text and 'clip-path="url(#under-' in text
+    edit(mp, 'merge="g" blend', 'blend')
+    assert any("needs merge" in e for e in load(mp)[1].errors)
