@@ -118,16 +118,16 @@ def lit_geometry(m: Map):
 
 
 def ambient_regions(m: Map):
-    """{darkness (1 - ambient): region}: each room floor at its own `ambient` (else the map's), the rest of the map
-    (outside the rooms, holes) at the background's. A later room covers an earlier one. The regions only touch, so
-    their seams sit on walls."""
+    """{darkness (1 - ambient): region}: each room at its own `ambient` (else the map's), holes included (a bridge
+    over an abyss matches the floor around it), the rest of the map at the background's. A later room covers an
+    earlier one. The regions only touch, so their seams sit on walls."""
     regions, covered = {}, shapely.Polygon()
     add = lambda a, g: regions.__setitem__(1 - a, shapely.union(regions.get(1 - a, shapely.Polygon()), g))
-    for r, f in reversed(list(zip((r for r in m.rooms if len(r.points) >= 3), floors(m)))):
-        add(m.ambient if r.ambient is None else r.ambient, f.difference(covered))
-        covered = covered.union(geometry.polygon(shape(r)))  # the outline without holes: holes show the background
-    bg = m.ambient if m.background_ambient is None else m.background_ambient
-    add(bg, shapely.box(0, 0, m.width, m.height).difference(covered))
+    for r in reversed([r for r in m.rooms if len(r.points) >= 3]):
+        outline = geometry.polygon(shape(r))
+        add(r.ambient, outline.difference(covered))
+        covered = covered.union(outline)
+    add(m.background_ambient, shapely.box(0, 0, m.width, m.height).difference(covered))
     return {d: g for d, g in regions.items() if d > 0 and not g.is_empty}
 
 

@@ -170,7 +170,7 @@ class Room:
     merge: str | None = None  # rooms sharing a merge group get walls only on the outline of their union
     blend: float = 0.0  # merged rooms: fade this floor into the group's earlier rooms over this many cells
     edge_props: dict[int, Edge] = field(default_factory=dict)
-    ambient: float | None = None  # light level away from lights on this floor; None = the map's
+    ambient: float = 1.0  # light level away from lights on this floor (the map's unless set)
 
 
 @dataclass
@@ -269,7 +269,7 @@ class Map:
     ambient: float = 1.0  # light level of unlit areas; 1 = no lighting pass
     background_material: str | None = None
     background_lit: bool = False  # the background is ground (a yard, a street): light falls on it
-    background_ambient: float | None = None  # light level outside the rooms; None = the map's
+    background_ambient: float = 1.0  # light level outside the rooms (the map's unless set)
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
     rooms: list[Room] = field(default_factory=list)
@@ -280,8 +280,7 @@ class Map:
     @property
     def dark(self) -> bool:
         """Is any part below full light (then the lighting pass runs)?"""
-        levels = [self.ambient, self.background_ambient, *(r.ambient for r in self.rooms)]
-        return min(a for a in levels if a is not None) < 1
+        return min(self.ambient, self.background_ambient, *(r.ambient for r in self.rooms)) < 1
 
     @property
     def root_dir(self) -> Path:
@@ -500,16 +499,15 @@ def load(path: str | Path) -> tuple[Map, Report]:
     m.width, m.height = ctx.num(root, "width", 20.0), ctx.num(root, "height", 15.0)
     m.ppc = int(ctx.num(root, "ppc", 100.0))
 
-    def ambient(el):
-        if el.get("ambient") is None:
-            return None
-        v = ctx.num(el, "ambient", 1.0)
+    def ambient(el, default):
+        v = ctx.num(el, "ambient", default)
         if not 0 <= v <= 1:
             ctx.err(el, f"'ambient' must be between 0 and 1, got {el.get('ambient')!r}")
-            return None
+            return default
         return v
 
-    m.ambient = a if (a := ambient(root)) is not None else 1.0
+    m.ambient = ambient(root, 1.0)
+    m.background_ambient = m.ambient  # no <background>: the map's
     idx = _element_index(root)
 
     # includes first, so local definitions override library ones
@@ -657,7 +655,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     m.background_color = c.get("color", "#000000")
                     m.background_material = need_mat(c, "material", optional=True)
                     m.background_lit = ctx.bool(c, "lit")
-                    m.background_ambient = ambient(c)
+                    m.background_ambient = ambient(c, m.ambient)
                 elif c.tag == "room":
                     room = Room(
                         idx[c],
@@ -672,7 +670,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         ctx.bool(c, "smooth"),
                         merge=c.get("merge") or None,
                         blend=blend(c),
-                        ambient=ambient(c),
+                        ambient=ambient(c, m.ambient),
                     )
                     if room.blend and not room.merge:
                         ctx.err(c, "'blend' on a room needs merge= (it fades into the merged rooms beneath it)")

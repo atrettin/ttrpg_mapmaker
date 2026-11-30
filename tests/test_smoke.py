@@ -31,6 +31,11 @@ def edit(path, old, new):
     path.write_text(path.read_text().replace(old, new))
 
 
+def unlit(path):
+    """Strip every ambient= (map, rooms, background): the map is fully lit."""
+    path.write_text(re.sub(r' ambient="[^"]*"', "", path.read_text()))
+
+
 def test_example_is_clean():
     for name in ("main.map.xml", "booth.map.xml", "grotto.map.xml"):
         _, r = load(EX / name)
@@ -343,9 +348,8 @@ def test_ambient_per_room_and_background(tmp_path):
     from mapmaker.lighting import ambient_regions
 
     mp = copy_example(tmp_path)
-    for a in (' ambient="0.4"', ' ambient="0.55"'):
-        edit(mp, a, "")
-    edit(mp, 'ambient="0.95"', 'ambient="0.9"')  # only a room is dim: the lighting pass still runs
+    unlit(mp)
+    edit(mp, 'id="lobby"', 'id="lobby" ambient="0.9"')  # only a room is dim: the lighting pass still runs
     m, r = load(mp)
     assert r.errors == [] and m.dark and 'id="lighting"' in render_svg(m, str)
     edit(mp, 'id="hall"', 'id="hall" ambient="0.5"')
@@ -361,8 +365,7 @@ def test_ambient_per_room_and_background(tmp_path):
 
 def test_lighting_only_when_ambient_below_one(tmp_path):
     mp = copy_example(tmp_path)
-    for a in (' ambient="0.4"', ' ambient="0.55"', ' ambient="0.95"'):
-        edit(mp, a, "")
+    unlit(mp)
     m, _ = load(mp)
     assert 'id="lighting"' not in render_svg(m, str)
     edit(mp, 'ppc="100"', 'ppc="100" ambient="0.25"')
@@ -413,13 +416,18 @@ def test_room_holes(tmp_path):
 
 
 def test_light_falls_on_floors_lines_and_areas(tmp_path):
-    from mapmaker.lighting import lit_geometry
+    from mapmaker.lighting import ambient_regions, lit_geometry
 
     mp = copy_example(tmp_path).parent / "grotto.map.xml"
     m, _ = load(mp)
     lit = lit_geometry(m)
     on = lambda x, y: lit.contains(shapely.Point(x, y))
     assert on(5, 5) and on(25.3, 15) and not on(24.5, 15)  # a floor, the bridge, the abyss beside it
+    unlit(mp)
+    edit(mp, 'id="abyss-hall"', 'id="abyss-hall" ambient="0.7"')
+    edit(mp, 'version="1"', 'version="1" ambient="0.2"')
+    dim = [round(d, 6) for d, g in ambient_regions(load(mp)[0]).items() if g.contains(shapely.Point(25.3, 15))]
+    assert dim == [0.3]  # the bridge over the abyss: its room's level, as on the floor around it
     assert not on(1, 10)  # a void background stays dark
     svg = render_svg(m, str)
     clip = find(r'<clipPath id="lfloor">(.*?)</clipPath>', svg).group(1)
