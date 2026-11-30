@@ -1,4 +1,5 @@
 """`mapmaker` command line: the interface for both humans and agents."""
+
 from __future__ import annotations
 
 import argparse
@@ -27,8 +28,9 @@ def cmd_new(a):
     mp = d / "main.map.xml"
     if mp.exists():
         sys.exit(f"{mp} already exists")
-    mp.write_text(NEW_MAP.format(name=d.resolve().name, width=30, height=20, ppc=100, include="library.xml"),
-                  encoding="utf-8")
+    mp.write_text(
+        NEW_MAP.format(name=d.resolve().name, width=30, height=20, ppc=100, include="library.xml"), encoding="utf-8"
+    )
     print(mp)
 
 
@@ -40,6 +42,7 @@ def cmd_check(a):
 
 def cmd_render(a):
     from .render import render_png
+
     m, r = _load_ok(a.map)
     if r.errors and not a.force:
         sys.exit("not rendering: fix the errors above (or pass --force)")
@@ -49,6 +52,7 @@ def cmd_render(a):
 
 def cmd_export(a):
     from .export import export_dd2vtt
+
     m, r = _load_ok(a.map)
     if r.errors and not a.force:
         sys.exit("not exporting: fix the errors above (or pass --force)")
@@ -60,8 +64,20 @@ def cmd_asset_add(a):
     target = Path(a.map) if a.map else None
     project = Path(a.project) if a.project else (target.parent if target else Path.cwd())
     try:
-        new_id = assets.add(project, Path(a.image), a.kind, id=a.id, seamless=a.seamless, trim=a.trim, cls=a.cls,
-                            target=target, desc=a.desc, width=a.width, thickness=a.thickness, size=a.size)
+        new_id = assets.add(
+            project,
+            Path(a.image),
+            a.kind,
+            id=a.id,
+            seamless=a.seamless,
+            trim=a.trim,
+            cls=a.cls,
+            target=target,
+            desc=a.desc,
+            width=a.width,
+            thickness=a.thickness,
+            size=a.size,
+        )
     except (ValueError, OSError) as e:
         sys.exit(f"error: {e}")
     print(new_id)
@@ -69,6 +85,7 @@ def cmd_asset_add(a):
 
 def cmd_serve(a):
     from .server import serve
+
     serve(Path(a.map), a.port, open_browser=not a.no_browser)
 
 

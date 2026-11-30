@@ -1,4 +1,5 @@
 """Map XML -> model, validation, and canonical writing. The only place that understands the schema."""
+
 from __future__ import annotations
 
 import hashlib
@@ -18,9 +19,12 @@ BASES = {"object": {"extends": None, "params": [], "manipulators": ["move", "rot
 FUTURE_BASES = {"scalable", "polygon"}  # reserved names: "not supported yet" instead of "unknown"
 # Manipulators for non-class elements, served to the GUI alongside the classes.
 ELEMENT_MANIPULATORS = {
-    "room": ["move", "vertices"], "hole": ["move", "vertices"], "area": ["move", "vertices"],
+    "room": ["move", "vertices"],
+    "hole": ["move", "vertices"],
+    "area": ["move", "vertices"],
     "line": ["move", "width", "vertices"],  # vertex handles drawn last, on top of nearby width handles
-    "door": ["move", "segment_ends"], "label": ["move"],
+    "door": ["move", "segment_ends"],
+    "label": ["move"],
 }
 OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link"}
 # Template for a new map (`mapmaker new`, and New map… in the GUI).
@@ -35,6 +39,7 @@ NEW_MAP = """<map version="1" name="{name}" width="{width:g}" height="{height:g}
 
 
 # ---------- parsing with line numbers ----------
+
 
 def parse_xml(text: str | bytes):
     """Parse keeping comments; returns (root, {element: line})."""
@@ -84,6 +89,7 @@ def file_hash(path: Path) -> str:
 
 
 # ---------- model ----------
+
 
 @dataclass
 class Report:
@@ -147,6 +153,7 @@ class Room:
 @dataclass
 class Hole:
     """A pillar (walled) or abyss (wall="") cut out of its room's floor. Duck-types as a Room for wall drawing."""
+
     idx: int
     id: str
     wall: str | None  # the room's wall unless set; "" = no wall (abyss)
@@ -247,6 +254,7 @@ class Map:
 
 
 # ---------- loading ----------
+
 
 class _Ctx:
     def __init__(self, path: Path, lines, report: Report):
@@ -349,9 +357,16 @@ def _parse_defs(root, ctx: _Ctx, m: Map):
                     ctx.err(el, f"'tile' must be 1d or 2d, got {tile!r}")
                 src = ctx.src(el)
                 size = ctx.num(el, "size", -1.0)
-                m.materials[mid] = Material(mid, src, tile, None if size <= 0 else size,
-                                            ctx.num(el, "thickness", 0.25), el.get("desc", ""), ctx.path,
-                                            el.get("surface") or None)
+                m.materials[mid] = Material(
+                    mid,
+                    src,
+                    tile,
+                    None if size <= 0 else size,
+                    ctx.num(el, "thickness", 0.25),
+                    el.get("desc", ""),
+                    ctx.path,
+                    el.get("surface") or None,
+                )
         elif sec.tag == "classes":
             for el in sec:
                 if not isinstance(el.tag, str):
@@ -390,8 +405,7 @@ def _parse_class(el, ctx: _Ctx):
                 variants.insert(0, ctx.src(c))
             if not variants:
                 ctx.err(c, "sprite needs a src or at least one <variant src=...>")
-            sprites.append(Sprite(ctx.num(c, "x", -w / 2), ctx.num(c, "y", -h / 2), w, h,
-                                  [v for v in variants if v]))
+            sprites.append(Sprite(ctx.num(c, "x", -w / 2), ctx.num(c, "y", -h / 2), w, h, [v for v in variants if v]))
         elif c.tag == "prop":
             if not c.get("key"):
                 ctx.err(c, "missing attribute 'key'")
@@ -405,8 +419,17 @@ def _parse_class(el, ctx: _Ctx):
             ctx.err(c, f"<{c.tag}> inside a class is not supported yet")
         else:
             ctx.warn(c, "unknown element, ignored")
-    return Klass(cid, ext, el.get("desc", ""), sprites, props, ctx.bool(el, "blocks_movement"),
-                 ctx.bool(el, "blocks_sight"), light, ctx.path)
+    return Klass(
+        cid,
+        ext,
+        el.get("desc", ""),
+        sprites,
+        props,
+        ctx.bool(el, "blocks_movement"),
+        ctx.bool(el, "blocks_sight"),
+        light,
+        ctx.path,
+    )
 
 
 def _resolve_classes(m: Map, r: Report):
@@ -526,8 +549,11 @@ def load(path: str | Path) -> tuple[Map, Report]:
         except ValueError:
             out = None
         if out is None or any(not 0 <= i < n for i in out):
-            what = "0 (left side) and/or 1 (right side)" if sides else \
-                f"edge numbers 0..{n - 1} (edge i runs from point i to i+1)"
+            what = (
+                "0 (left side) and/or 1 (right side)"
+                if sides
+                else f"edge numbers 0..{n - 1} (edge i runs from point i to i+1)"
+            )
             ctx.err(el, f"'edges' must list {what}, got {raw!r}")
             return None
         return out
@@ -555,10 +581,20 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     m.background_color = c.get("color", "#000000")
                     m.background_material = need_mat(c, "material", "2d", optional=True)
                 elif c.tag == "room":
-                    room = Room(idx[c], c.get("id", ""), need_mat(c, "floor", "2d", True),
-                                need_mat(c, "wall", "1d", True), ctx.points(c, minimum=3),
-                                ctx.bool(c, "flip"), c.get("desc", ""), surface(c), edges(c), ctx.bool(c, "smooth"),
-                                merge=c.get("merge") or None, blend=blend(c))
+                    room = Room(
+                        idx[c],
+                        c.get("id", ""),
+                        need_mat(c, "floor", "2d", True),
+                        need_mat(c, "wall", "1d", True),
+                        ctx.points(c, minimum=3),
+                        ctx.bool(c, "flip"),
+                        c.get("desc", ""),
+                        surface(c),
+                        edges(c),
+                        ctx.bool(c, "smooth"),
+                        merge=c.get("merge") or None,
+                        blend=blend(c),
+                    )
                     if room.blend and not room.merge:
                         ctx.err(c, "'blend' on a room needs merge= (it fades into the merged rooms beneath it)")
                     m.rooms.append(room)
@@ -570,15 +606,23 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             continue
                         claim(h)
                         own_wall = h.get("wall") is not None
-                        hole = Hole(idx[h], h.get("id", ""),
-                                    (need_mat(h, "wall", "1d") if h.get("wall") else "") if own_wall else room.wall,
-                                    ctx.points(h, minimum=3), h.get("desc", ""),
-                                    # an inherited wall keeps the room's surface override too
-                                    surface(h) if "surface" in h.attrib else None if own_wall else room.surface,
-                                    edges(h), ctx.bool(h, "smooth"))
+                        hole = Hole(
+                            idx[h],
+                            h.get("id", ""),
+                            (need_mat(h, "wall", "1d") if h.get("wall") else "") if own_wall else room.wall,
+                            ctx.points(h, minimum=3),
+                            h.get("desc", ""),
+                            # an inherited wall keeps the room's surface override too
+                            surface(h) if "surface" in h.attrib else None if own_wall else room.surface,
+                            edges(h),
+                            ctx.bool(h, "smooth"),
+                        )
                         # shortcut: tests the raw room polygon, not its smooth curve; upgrade if curved caves misfire
-                        if len(room.points) >= 3 and len(hole.points) >= 3 and \
-                                not geometry.polygon(room.points).covers(geometry.polygon(hole.points)):
+                        if (
+                            len(room.points) >= 3
+                            and len(hole.points) >= 3
+                            and not geometry.polygon(room.points).covers(geometry.polygon(hole.points))
+                        ):
                             ctx.err(h, "the hole must lie inside its room")
                         room.holes.append(hole)
                 elif c.tag == "door":
@@ -591,23 +635,48 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     ctx.warn(c, "unknown element, ignored")
         elif el.tag == "layer":
             claim(el)
-            lay = Layer(idx[el], el.get("id", ""), el.get("name", el.get("id", "")), ctx.bool(el, "visible", True),
-                        ctx.bool(el, "locked"), ctx.bool(el, "gm"), [])
+            lay = Layer(
+                idx[el],
+                el.get("id", ""),
+                el.get("name", el.get("id", "")),
+                ctx.bool(el, "visible", True),
+                ctx.bool(el, "locked"),
+                ctx.bool(el, "gm"),
+                [],
+            )
             for c in el:
                 if not isinstance(c.tag, str):
                     continue
                 claim(c)
                 if c.tag == "area":
-                    lay.items.append(Area(idx[c], need_mat(c, "material", "2d"), ctx.points(c, minimum=3),
-                                          surface(c) or None, edges(c), blend(c), ctx.bool(c, "smooth")))
+                    lay.items.append(
+                        Area(
+                            idx[c],
+                            need_mat(c, "material", "2d"),
+                            ctx.points(c, minimum=3),
+                            surface(c) or None,
+                            edges(c),
+                            blend(c),
+                            ctx.bool(c, "smooth"),
+                        )
+                    )
                 elif c.tag == "line":
                     width = ctx.num(c, "width", 0.0) or None
                     if width is not None and width < 0:
                         ctx.err(c, f"'width' must be positive, got {c.get('width')!r}")
                         width = None
-                    lay.items.append(Line(idx[c], need_mat(c, "material", "1d"), ctx.points(c, minimum=2, widths=True),
-                                          ctx.bool(c, "flip"), width, surface(c) or None, edges(c, sides=True),
-                                          ctx.bool(c, "smooth")))
+                    lay.items.append(
+                        Line(
+                            idx[c],
+                            need_mat(c, "material", "1d"),
+                            ctx.points(c, minimum=2, widths=True),
+                            ctx.bool(c, "flip"),
+                            width,
+                            surface(c) or None,
+                            edges(c, sides=True),
+                            ctx.bool(c, "smooth"),
+                        )
+                    )
                 elif c.tag == "obj":
                     cid = c.get("class")
                     k = m.classes.get(cid)
@@ -622,12 +691,24 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         n = len(k.sprites[0].variants) if k and k.sprites else 0
                         if not 0 <= variant < max(n, 1):
                             ctx.err(c, f"variant {variant} out of range (class has {n})")
-                    lay.items.append(Obj(idx[c], cid, ctx.num(c, "x"), ctx.num(c, "y"), ctx.num(c, "rot", 0.0),
-                                         ctx.num(c, "scale", 1.0), ctx.bool(c, "flip"), variant,
-                                         c.get("desc", ""), params))
+                    lay.items.append(
+                        Obj(
+                            idx[c],
+                            cid,
+                            ctx.num(c, "x"),
+                            ctx.num(c, "y"),
+                            ctx.num(c, "rot", 0.0),
+                            ctx.num(c, "scale", 1.0),
+                            ctx.bool(c, "flip"),
+                            variant,
+                            c.get("desc", ""),
+                            params,
+                        )
+                    )
                 elif c.tag == "label":
-                    lay.items.append(Label(idx[c], ctx.num(c, "x"), ctx.num(c, "y"), c.get("text", ""),
-                                           ctx.num(c, "size", 0.5)))
+                    lay.items.append(
+                        Label(idx[c], ctx.num(c, "x"), ctx.num(c, "y"), c.get("text", ""), ctx.num(c, "size", 0.5))
+                    )
                 else:
                     ctx.warn(c, "unknown element, ignored")
             m.layers.append(lay)
@@ -641,11 +722,13 @@ def load(path: str | Path) -> tuple[Map, Report]:
 
 def _on_edge(d: Door, pts) -> bool:
     """Both door ends lie on one edge of the polygon."""
+
     def on(p, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
         ln = math.hypot(dx, dy)
         t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ln if ln else -1
         return ln and abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / ln < 1e-3 and -1e-3 <= t <= ln + 1e-3
+
     return any(on(d.a, a, b) and on(d.b, a, b) for a, b in zip(pts, pts[1:] + pts[:1]))
 
 
@@ -663,16 +746,35 @@ def classes_json(m: Map, url) -> dict:
     return {
         "bases": BASES,
         "elements": ELEMENT_MANIPULATORS,
-        "classes": {k.id: {
-            "file": rel(k.file), "desc": k.desc, "extends": k.extends, "chain": k.chain,
-            "manipulators": k.manipulators, "params": [], "props": k.props,
-            "blocks_movement": k.blocks_movement, "blocks_sight": k.blocks_sight,
-            "light": k.light and {"radius": k.light[0], "color": k.light[1]},
-            "sprites": [{"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}
-                        for s in k.sprites],
-        } for k in m.classes.values()},
-        "materials": {mt.id: {"file": rel(mt.file), "tile": mt.tile, "src": mt.src and url(mt.src),
-                              "size": mt.size, "thickness": mt.thickness, "desc": mt.desc,
-                              "surface": mt.surface}
-                      for mt in m.materials.values()},
+        "classes": {
+            k.id: {
+                "file": rel(k.file),
+                "desc": k.desc,
+                "extends": k.extends,
+                "chain": k.chain,
+                "manipulators": k.manipulators,
+                "params": [],
+                "props": k.props,
+                "blocks_movement": k.blocks_movement,
+                "blocks_sight": k.blocks_sight,
+                "light": k.light and {"radius": k.light[0], "color": k.light[1]},
+                "sprites": [
+                    {"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}
+                    for s in k.sprites
+                ],
+            }
+            for k in m.classes.values()
+        },
+        "materials": {
+            mt.id: {
+                "file": rel(mt.file),
+                "tile": mt.tile,
+                "src": mt.src and url(mt.src),
+                "size": mt.size,
+                "thickness": mt.thickness,
+                "desc": mt.desc,
+                "surface": mt.surface,
+            }
+            for mt in m.materials.values()
+        },
     }

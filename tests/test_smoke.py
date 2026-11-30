@@ -44,6 +44,7 @@ def test_link_errors(tmp_path):
 
 def test_new_map_template_is_clean(tmp_path):
     from mapmaker.cli import main
+
     main(["new", str(tmp_path / "proj")])
     _, r = load(tmp_path / "proj" / "main.map.xml")
     assert r.errors == []
@@ -100,8 +101,8 @@ def test_smooth_room_and_door_check(tmp_path):
     edit(mp, 'id="lobby" ', 'id="lobby" smooth="true" ')
     m, r = load(mp)
     assert any("doors on smooth rooms are not supported yet" in e for e in r.errors)  # hall-door and entrance
-    edit(mp, '<door id="hall-door" kind="door" from="21,8" to="21,10" />', '')
-    edit(mp, '<door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance." />', '')
+    edit(mp, '<door id="hall-door" kind="door" from="21,8" to="21,10" />', "")
+    edit(mp, '<door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance." />', "")
     m, r = load(mp)
     assert r.errors == []
     lobby = next(rm for rm in m.rooms if rm.id == "lobby")
@@ -138,8 +139,12 @@ def test_wall_surface_default_override_and_edges(tmp_path):
 
 def test_area_edge_surface(tmp_path):
     mp = copy_example(tmp_path)
-    edit(mp, '<area material="rug" points="24,8 28,8 28,12 24,12"', '<area material="rug" points="24,8 28,8 28,12 24,12" surface="curtain" edges="1,3"')
-    edit(mp, 'surface="tassel" edges="1,3"', '')  # in case the example already has tassels
+    edit(
+        mp,
+        '<area material="rug" points="24,8 28,8 28,12 24,12"',
+        '<area material="rug" points="24,8 28,8 28,12 24,12" surface="curtain" edges="1,3"',
+    )
+    edit(mp, 'surface="tassel" edges="1,3"', "")  # in case the example already has tassels
     text, m, r = svg(mp)
     rug = m.layers[0].items[0]
     assert r.errors == [] and len(surfaces(text, "curtain", rug.idx)) == 2
@@ -164,8 +169,11 @@ def test_area_blend(tmp_path):
 
 def test_line_width_continuity_and_sides(tmp_path):
     mp = copy_example(tmp_path)
-    edit(mp, 'points="5,2.8 17,2.8" flip="true"',
-         'points="1,1 5,1 5,4" width="0.125" surface="plaster" edges="0" flip="true"')
+    edit(
+        mp,
+        'points="5,2.8 17,2.8" flip="true"',
+        'points="1,1 5,1 5,4" width="0.125" surface="plaster" edges="0" flip="true"',
+    )
     text, m, r = svg(mp)
     ln = m.layers[0].items[1]
     assert r.errors == [] and ln.width == 0.125
@@ -179,6 +187,7 @@ def test_line_width_continuity_and_sides(tmp_path):
 def world(poly):
     """The world coordinates of a rendered <polygon>'s points, applying its transform list."""
     import math
+
     pts = [tuple(map(float, p.split(","))) for p in re.search(r'points="([^"]*)"', poly).group(1).split()]
     for op, args in reversed(re.findall(r"(\w+)\(([^)]*)\)", re.search(r'transform="([^"]*)"', poly).group(1))):
         v = [float(a) for a in args.split(",")]
@@ -209,9 +218,14 @@ def test_line_per_vertex_widths(tmp_path):
     assert len(sides) == 4 and (1, 0) in sides[0] + sides[1] and (5.25, 4) in sides[2] + sides[3]
     assert "skewY" not in before  # untapered lines render as before (no skew); the other tests pin the rest
     edit(mp, 'points="1,1,2 5,1 5,4,0.5"', 'smooth="true" points="0,0,2 2,0,0 4,0,0 6,0,2"')
-    assert not any("scale(1,-" in p for p in surfaces(svg(mp)[0], "curtain", ln.idx))  # the curve overshoots below 0 between the thin points: clamped
+    assert not any(
+        "scale(1,-" in p for p in surfaces(svg(mp)[0], "curtain", ln.idx)
+    )  # the curve overshoots below 0 between the thin points: clamped
     edit(mp, 'smooth="true" points="0,0,2 2,0,0 4,0,0 6,0,2"', 'points="1,1,2 5,1 5,4,0.5"')
-    for old, bad, msg in (("1,1,2 5,1 5,4,0.5", "1,1,2,3 5,1", "must look like"), ("1,1,2,3", "1,1,-1", "non-negative")):
+    for old, bad, msg in (
+        ("1,1,2 5,1 5,4,0.5", "1,1,2,3 5,1", "must look like"),
+        ("1,1,2,3", "1,1,-1", "non-negative"),
+    ):
         edit(mp, old, bad)
         assert any(msg in e for e in load(mp)[1].errors), bad
     edit(mp, 'points="1,1 21,1', 'points="1,1,1 21,1')  # only lines take widths
@@ -277,13 +291,16 @@ def test_visibility_shadow_behind_wall():
     from shapely import Point, Polygon
 
     from mapmaker.lighting import light_origin, visibility
+
     _inside = lambda p, poly: Polygon(poly).contains(Point(p))
     box = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
     poly = visibility((2, 5), box + [((5, 3), (5, 7))], 20)
     assert _inside((3, 5), poly) and _inside((8, 0.5), poly)  # in front of the wall, and around it
     assert not _inside((8, 5), poly)  # behind the wall
     assert not _inside((11, 5), poly)  # outside the box
-    assert all(abs(math.hypot(x - 2, y - 5) - 1.5) < 1e-9 for x, y in visibility((2, 5), [], 1.5))  # bounded by the radius
+    assert all(
+        abs(math.hypot(x - 2, y - 5) - 1.5) < 1e-9 for x, y in visibility((2, 5), [], 1.5)
+    )  # bounded by the radius
     m, _ = load(EX / "main.map.xml")  # a light right on the hall's wall (x=1) stays in the hall
     segs = [(a, b) for _, a, b, *_ in wall_segments(m)]
     on_wall = visibility(light_origin(m, (1, 5), segs), segs, 3)
@@ -298,7 +315,7 @@ def test_lighting_only_when_ambient_below_one(tmp_path):
     m, r = load(mp)
     assert r.errors == [] and m.ambient == 0.25
     svg = render_svg(m, str)
-    assert svg.index('id="lighting"') < svg.index('>Lobby</text>')  # labels stay readable on top
+    assert svg.index('id="lighting"') < svg.index(">Lobby</text>")  # labels stay readable on top
     assert 'id="lighting"' in svg and 'id="lighting"' not in render_svg(m, str, lighting=False)
     d = to_dd2vtt(m)
     assert d["environment"]["ambient_light"] == "ff404040"
@@ -312,8 +329,12 @@ def test_lighting_only_when_ambient_below_one(tmp_path):
 def test_room_holes(tmp_path):
     mp = copy_example(tmp_path)
     base_walls = len(to_dd2vtt(load(mp)[0])["line_of_sight"])
-    edit(mp, 'desc="Main screening hall." />', 'desc="Main screening hall."><hole id="pillar" points="3,3 4,3 4,4 3,4"/>'
-         '<hole wall="" surface="curtain" smooth="true" points="6,6 8,6 8,8"/></room>')
+    edit(
+        mp,
+        'desc="Main screening hall." />',
+        'desc="Main screening hall."><hole id="pillar" points="3,3 4,3 4,4 3,4"/>'
+        '<hole wall="" surface="curtain" smooth="true" points="6,6 8,6 8,8"/></room>',
+    )
     text, m, r = svg(mp)
     hall = m.rooms[0]
     pillar, abyss = hall.holes
@@ -375,5 +396,5 @@ def test_merged_rooms_wall_only_the_union(tmp_path):
     assert {s[0].id for s in segs} == {"a", "b"}  # each piece keeps its own room (wall, surface)
     text = render_svg(m, lambda p: p.name)
     assert 'mask="url(#rblend-' in text and 'clip-path="url(#under-' in text
-    edit(mp, 'merge="g" blend', 'blend')
+    edit(mp, 'merge="g" blend', "blend")
     assert any("needs merge" in e for e in load(mp)[1].errors)

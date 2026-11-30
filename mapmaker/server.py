@@ -1,4 +1,5 @@
 """Local GUI server. The map file stays the source of truth; this only reads, renders and writes it."""
+
 from __future__ import annotations
 
 import json
@@ -96,8 +97,13 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/proj/"):
                 return self._static(a.root, unquote(url.path[6:]))
             if url.path == "/api/state":
-                return self._json({"map": a.rel(mp), "maps": [a.rel(p) for p in a.maps()],
-                                   "files": {a.rel(p): file_hash(p) for p in a.files(mp)}})
+                return self._json(
+                    {
+                        "map": a.rel(mp),
+                        "maps": [a.rel(p) for p in a.maps()],
+                        "files": {a.rel(p): file_hash(p) for p in a.files(mp)},
+                    }
+                )
             if url.path == "/api/file":
                 p = a.editable(q.get("path", ""))
                 if not p:
@@ -106,21 +112,35 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/render.svg":
                 m, _ = load(mp)
                 from .render import render_svg
+
                 return self._send(render_svg(m, a.href, editor=True, lighting=q.get("light") != "0"), "image/svg+xml")
             if url.path == "/api/classes":
                 m, r = load(mp)
-                return self._json({**classes_json(m, a.href), "errors": r.errors, "warnings": r.warnings,
-                                   "map": {"width": m.width, "height": m.height, "ppc": m.ppc}})
+                return self._json(
+                    {
+                        **classes_json(m, a.href),
+                        "errors": r.errors,
+                        "warnings": r.warnings,
+                        "map": {"width": m.width, "height": m.height, "ppc": m.ppc},
+                    }
+                )
             if url.path == "/api/export.png":
                 from .render import render_png
+
                 m, _ = load(mp)
-                return self._send(render_png(m), "image/png",
-                                  headers={"Content-Disposition": f'attachment; filename="{mp.name.split(".")[0]}.png"'})
+                return self._send(
+                    render_png(m),
+                    "image/png",
+                    headers={"Content-Disposition": f'attachment; filename="{mp.name.split(".")[0]}.png"'},
+                )
             if url.path == "/api/export.dd2vtt":
                 from .export import export_dd2vtt
+
                 m, _ = load(mp)
-                return self._send(export_dd2vtt(m), headers={
-                    "Content-Disposition": f'attachment; filename="{mp.name.split(".")[0]}.dd2vtt"'})
+                return self._send(
+                    export_dd2vtt(m),
+                    headers={"Content-Disposition": f'attachment; filename="{mp.name.split(".")[0]}.dd2vtt"'},
+                )
             self._send("not found", "text/plain", 404)
         except Exception as e:  # noqa: BLE001 -- report to the GUI instead of dropping the connection
             self._json({"error": f"{type(e).__name__}: {e}"}, 500)
@@ -172,10 +192,18 @@ class Handler(BaseHTTPRequestHandler):
             src = Path(td) / (Path(q.get("filename", "upload")).stem + suffix)
             src.write_bytes(self._body())
             try:
-                new_id = assets.add(a.root, src, q.get("kind", "sprite"), id=q.get("id") or None,
-                                    seamless=q.get("seamless") or None, trim=q.get("trim") == "1",
-                                    cls=q.get("class") or None, target=target, desc=q.get("desc", ""),
-                                    width=float(q["width"]) if q.get("width") else None)
+                new_id = assets.add(
+                    a.root,
+                    src,
+                    q.get("kind", "sprite"),
+                    id=q.get("id") or None,
+                    seamless=q.get("seamless") or None,
+                    trim=q.get("trim") == "1",
+                    cls=q.get("class") or None,
+                    target=target,
+                    desc=q.get("desc", ""),
+                    width=float(q["width"]) if q.get("width") else None,
+                )
             except (ValueError, OSError) as e:
                 return self._json({"error": str(e)}, 400)
         self._json({"id": new_id, "file": a.rel(target)})
@@ -192,8 +220,12 @@ class Handler(BaseHTTPRequestHandler):
         with a.lock:
             if p.exists():
                 return self._json({"error": f"{p.name} already exists"}, 409)
-            write_atomic(p, NEW_MAP.format(name=escape(name.strip(), {'"': "&quot;"}), width=m.width,
-                                           height=m.height, ppc=m.ppc, include=inc))
+            write_atomic(
+                p,
+                NEW_MAP.format(
+                    name=escape(name.strip(), {'"': "&quot;"}), width=m.width, height=m.height, ppc=m.ppc, include=inc
+                ),
+            )
         self._json({"map": a.rel(p)})
 
 

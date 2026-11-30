@@ -1,4 +1,5 @@
 """Import images into a project's assets/ and register them as materials or classes."""
+
 from __future__ import annotations
 
 import re
@@ -47,9 +48,21 @@ def _section(root, name):
     return sec
 
 
-def add(project: Path, image: Path, kind: str, *, id: str | None = None, seamless: str | None = None,
-        trim: bool = False, cls: str | None = None, target: Path | None = None, desc: str = "",
-        width: float | None = None, thickness: float | None = None, size: float | None = None) -> str:
+def add(
+    project: Path,
+    image: Path,
+    kind: str,
+    *,
+    id: str | None = None,
+    seamless: str | None = None,
+    trim: bool = False,
+    cls: str | None = None,
+    target: Path | None = None,
+    desc: str = "",
+    width: float | None = None,
+    thickness: float | None = None,
+    size: float | None = None,
+) -> str:
     """Copy `image` into project/assets and register it in `target` (default library.xml). Returns the id."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")

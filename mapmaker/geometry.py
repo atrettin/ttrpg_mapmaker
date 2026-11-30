@@ -1,5 +1,6 @@
 """Glue between our point lists and shapely (the polygon booleans): build polygons, read back oriented rings, and
 recover which input edge each output edge came from (shapely doesn't keep that)."""
+
 from __future__ import annotations
 
 import shapely

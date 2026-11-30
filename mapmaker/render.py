@@ -1,4 +1,5 @@
 """Map model -> SVG (used by the GUI and, rasterised, for PNG export). One renderer for everything."""
+
 from __future__ import annotations
 
 import base64
@@ -57,8 +58,12 @@ def smooth(pts, closed, n=8):
         p0, p1, p2, p3 = at(i - 1), at(i), at(i + 1), at(i + 2)
         for k in range(n):
             t = k / n
-            out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t
-                                    + (3 * b - a - 3 * c + d) * t ** 3) for a, b, c, d in zip(p0, p1, p2, p3)))
+            out.append(
+                tuple(
+                    0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t**3)
+                    for a, b, c, d in zip(p0, p1, p2, p3)
+                )
+            )
     return out if closed else out + [tuple(pts[-1])]
 
 
@@ -147,8 +152,12 @@ def _union_rings(floors):
     """floors: ((outline, (hole, ...)), ...) as point tuples. The union's rings, each edge tagged (floor index,
     ring index (0 = outline, k = hole k-1), edge index)."""
     union = shapely.union_all([geometry.polygon(o, hs) for o, hs in floors], grid_size=geometry.GRID)
-    sources = [s for f, (o, hs) in enumerate(floors) for k, ring in enumerate((o, *hs))
-               for s in geometry.edges(lambda i, f=f, k=k: (f, k, i), list(ring))]
+    sources = [
+        s
+        for f, (o, hs) in enumerate(floors)
+        for k, ring in enumerate((o, *hs))
+        for s in geometry.edges(lambda i, f=f, k=k: (f, k, i), list(ring))
+    ]
     return [(ring, geometry.tag_edges(ring, sources)) for ring in geometry.rings(union)]
 
 
@@ -158,8 +167,10 @@ def wall_rings(m: Map):
     A merge group is one set of rings: the outline of the union of its floors."""
     for members in merge_groups(m).values():
         holes = [[h for h in rm.holes if len(h.points) >= 3] for rm in members]
-        floors = tuple((tuple(map(tuple, shape(rm))), tuple(tuple(map(tuple, shape(h))) for h in hs))
-                       for rm, hs in zip(members, holes))
+        floors = tuple(
+            (tuple(map(tuple, shape(rm))), tuple(tuple(map(tuple, shape(h))) for h in hs))
+            for rm, hs in zip(members, holes)
+        )
         for pts, tags in _union_rings(floors):
             # every ring has the floor on the same side (see geometry.rings): walls face it unless flipped
             els = [members[f] if k == 0 else holes[f][k - 1] for f, k, _ in tags]
@@ -185,8 +196,7 @@ def ring_segments(m: Map, pts, srcs, flips):
         for t0, t1 in parts:
             a = (p[0] + (q[0] - p[0]) * t0 / length, p[1] + (q[1] - p[1]) * t0 / length)
             b = (p[0] + (q[0] - p[0]) * t1 / length, p[1] + (q[1] - p[1]) * t1 / length)
-            yield (srcs[i][0], a, b, t0 < EPS, t1 > length - EPS, flips[i], i,
-                   mit[i][1], mit[(i + 1) % len(pts)][0])
+            yield (srcs[i][0], a, b, t0 < EPS, t1 > length - EPS, flips[i], i, mit[i][1], mit[(i + 1) % len(pts)][0])
 
 
 def wall_segments(m: Map):
@@ -213,15 +223,19 @@ def _pts(pts) -> str:
 def _region(pts, pad) -> str:
     """x/y/width/height attributes of the bounding box of pts, grown by pad."""
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-    return (f'x="{_f(min(xs) - pad)}" y="{_f(min(ys) - pad)}" '
-            f'width="{_f(max(xs) - min(xs) + 2 * pad)}" height="{_f(max(ys) - min(ys) + 2 * pad)}"')
+    return (
+        f'x="{_f(min(xs) - pad)}" y="{_f(min(ys) - pad)}" '
+        f'width="{_f(max(xs) - min(xs) + 2 * pad)}" height="{_f(max(ys) - min(ys) + 2 * pad)}"'
+    )
 
 
 def _blur_mask(mid, reg, blend, body) -> str:
     """<defs> with mask `mid` over region `reg` (see _region): the SVG `body`, blurred so edges fade over ~blend."""
-    return (f'<defs><filter id="{mid}-f" filterUnits="userSpaceOnUse" {reg}>'
-            f'<feGaussianBlur stdDeviation="{_f(blend / 2)}"/></filter>'
-            f'<mask id="{mid}" maskUnits="userSpaceOnUse" {reg}><g filter="url(#{mid}-f)">{body}</g></mask></defs>')
+    return (
+        f'<defs><filter id="{mid}-f" filterUnits="userSpaceOnUse" {reg}>'
+        f'<feGaussianBlur stdDeviation="{_f(blend / 2)}"/></filter>'
+        f'<mask id="{mid}" maskUnits="userSpaceOnUse" {reg}><g filter="url(#{mid}-f)">{body}</g></mask></defs>'
+    )
 
 
 def _band(a, b, y0, y1, start, end, fill, idx_attr="", offset=0.0, th=None, yb=None):
@@ -241,13 +255,17 @@ def _band(a, b, y0, y1, start, end, fill, idx_attr="", offset=0.0, th=None, yb=N
     slope = (cb - c) / length if length > EPS else 0.0
     sy = max(y1 - y0, yb[1] - yb[0]) / th if th else 1.0
     sy = sy or 1.0  # a zero-width band: nothing to stretch
-    pts = [(offset + x, (y - c - x * slope) / sy) for x, y in
-           ((start[0], y0), (length + end[0], yb[0]), (length + end[1], yb[1]), (start[1], y1))]
+    pts = [
+        (offset + x, (y - c - x * slope) / sy)
+        for x, y in ((start[0], y0), (length + end[0], yb[0]), (length + end[1], yb[1]), (start[1], y1))
+    ]
     skew = f" skewY({_f(math.degrees(math.atan(slope)))})" if abs(slope) > EPS else ""
     stretch = f" scale(1,{_f(sy)})" if abs(sy - 1) > EPS else ""
     shift = f" translate({_f(-offset)},0)" if offset else ""
-    return (f'<polygon{idx_attr} points="{_pts(pts)}" fill="{fill}" transform="translate({_f(a[0])},{_f(a[1])}) '
-            f'rotate({_f(ang)}) translate(0,{_f(c)}){skew}{stretch}{shift}"/>')
+    return (
+        f'<polygon{idx_attr} points="{_pts(pts)}" fill="{fill}" transform="translate({_f(a[0])},{_f(a[1])}) '
+        f'rotate({_f(ang)}) translate(0,{_f(c)}){skew}{stretch}{shift}"/>'
+    )
 
 
 def _edge_surfaces(pts, edges, y0, y1, yref, fill, idx_attr, pieces=None):
@@ -297,12 +315,37 @@ def _line_bands(m: Map, ln: Line, fill, idx_attr):
     # upgrade to a mesh/per-slice stretch if seams show on strong tapers
     for i, (a, b) in enumerate(itertools.pairwise(pts)):
         ka, kb, wa, wb = mit[i][1], mit[i + 1][0], ws[i], ws[i + 1]
-        out.append(_band(a, b, -wa / 2, wa / 2, (-ka * wa / 2, ka * wa / 2), (-kb * wb / 2, kb * wb / 2),
-                         fill(ln.material, ln.flip), idx_attr, run, mat.thickness, (-wb / 2, wb / 2)))
+        out.append(
+            _band(
+                a,
+                b,
+                -wa / 2,
+                wa / 2,
+                (-ka * wa / 2, ka * wa / 2),
+                (-kb * wb / 2, kb * wb / 2),
+                fill(ln.material, ln.flip),
+                idx_attr,
+                run,
+                mat.thickness,
+                (-wb / 2, wb / 2),
+            )
+        )
         for s in sides:
             (y0, y1), yb = strip(s, wa), strip(s, wb)
-            sfx.append(_band(a, b, y0, y1, (ka * y0, ka * y1), (kb * yb[0], kb * yb[1]), fill(ln.surface, s == 0),
-                             idx_attr, run, yb=yb))
+            sfx.append(
+                _band(
+                    a,
+                    b,
+                    y0,
+                    y1,
+                    (ka * y0, ka * y1),
+                    (kb * yb[0], kb * yb[1]),
+                    fill(ln.surface, s == 0),
+                    idx_attr,
+                    run,
+                    yb=yb,
+                )
+            )
         run += math.hypot(b[0] - a[0], b[1] - a[1])
     return out + sfx
 
@@ -318,8 +361,10 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     lighting=False skips the darkness/light pass (it only runs when the map's ambient < 1)."""
     out = []
     w, h = m.width, m.height
-    out.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_f(w)} {_f(h)}" '
-               f'width="{int(w * m.ppc)}" height="{int(h * m.ppc)}">')
+    out.append(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_f(w)} {_f(h)}" '
+        f'width="{int(w * m.ppc)}" height="{int(h * m.ppc)}">'
+    )
     out.append("<defs>")
     for mat in m.materials.values():
         if not mat.src:
@@ -330,16 +375,22 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         if mat.tile == "2d":
             s = mat.size or 1.0
             th = s * ih / iw
-            out.append(f'<pattern id="{pid}" patternUnits="userSpaceOnUse" width="{_f(s)}" height="{_f(th)}">'
-                       f'<image href="{url}" width="{_f(s)}" height="{_f(th)}" preserveAspectRatio="none"/></pattern>')
+            out.append(
+                f'<pattern id="{pid}" patternUnits="userSpaceOnUse" width="{_f(s)}" height="{_f(th)}">'
+                f'<image href="{url}" width="{_f(s)}" height="{_f(th)}" preserveAspectRatio="none"/></pattern>'
+            )
         else:
             tl, t = tile_length(mat), mat.thickness
             img = f'<image href="{url}" width="{_f(tl)}" height="{_f(t)}" preserveAspectRatio="none"'
-            out.append(f'<pattern id="{pid}" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
-                       f'width="{_f(tl)}" height="{_f(t)}">{img}/></pattern>')
-            out.append(f'<pattern id="{pid}-f" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
-                       f'width="{_f(tl)}" height="{_f(t)}">{img} transform="translate(0,{_f(t)}) scale(1,-1)"/>'
-                       f'</pattern>')
+            out.append(
+                f'<pattern id="{pid}" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
+                f'width="{_f(tl)}" height="{_f(t)}">{img}/></pattern>'
+            )
+            out.append(
+                f'<pattern id="{pid}-f" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
+                f'width="{_f(tl)}" height="{_f(t)}">{img} transform="translate(0,{_f(t)}) scale(1,-1)"/>'
+                f"</pattern>"
+            )
     out.append("</defs>")
 
     def fill(mid, flipped=False):
@@ -364,22 +415,28 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
             f = fill(r.floor) or "#c8c2b4"
             group = groups.get(r.merge, [r])
             k = group.index(r)
-            under = max((x.blend for x in group[k + 1:]), default=0)
+            under = max((x.blend for x in group[k + 1 :]), default=0)
             if under:  # reach a little under later rooms that blend, so their fade never shows the background
                 cid = f"under-{r.idx}"
-                out.append(f'<defs><clipPath id="{cid}">{floor_paths(group[k + 1:], EVENODD_CLIP)}'
-                           f'</clipPath></defs><path d="{floor_d(r)}" fill="none" stroke="{f}" '
-                           f'stroke-width="{_f(2 * under)}" stroke-linejoin="round" pointer-events="none" '
-                           f'clip-path="url(#{cid})"/>')
+                out.append(
+                    f'<defs><clipPath id="{cid}">{floor_paths(group[k + 1:], EVENODD_CLIP)}'
+                    f'</clipPath></defs><path d="{floor_d(r)}" fill="none" stroke="{f}" '
+                    f'stroke-width="{_f(2 * under)}" stroke-linejoin="round" pointer-events="none" '
+                    f'clip-path="url(#{cid})"/>'
+                )
             if r.blend:  # fade into the earlier rooms of the group only: its outer walls stay hard
                 mid, reg = f"rblend-{r.idx}", _region(shape(r), 2 * r.blend)
-                body = (f'<rect {reg} fill="#fff"/>{floor_paths(group[:k], BLACK_EVENODD)}'
-                        f'<path d="{floor_d(r)}" fill="#fff" fill-rule="evenodd"/>')
-                out.append(f'{_blur_mask(mid, reg, r.blend, body)}<defs><clipPath id="{mid}-c">'
-                           f'{floor_paths(group, EVENODD_CLIP)}</clipPath></defs>'
-                           f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}" stroke="{f}" '
-                           f'stroke-width="{_f(2 * r.blend)}" stroke-linejoin="round" pointer-events="visibleFill" '
-                           f'mask="url(#{mid})" clip-path="url(#{mid}-c)"/>')
+                body = (
+                    f'<rect {reg} fill="#fff"/>{floor_paths(group[:k], BLACK_EVENODD)}'
+                    f'<path d="{floor_d(r)}" fill="#fff" fill-rule="evenodd"/>'
+                )
+                out.append(
+                    f'{_blur_mask(mid, reg, r.blend, body)}<defs><clipPath id="{mid}-c">'
+                    f"{floor_paths(group, EVENODD_CLIP)}</clipPath></defs>"
+                    f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}" stroke="{f}" '
+                    f'stroke-width="{_f(2 * r.blend)}" stroke-linejoin="round" pointer-events="visibleFill" '
+                    f'mask="url(#{mid})" clip-path="url(#{mid}-c)"/>'
+                )
             else:
                 out.append(f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}"/>')
             for ho in holes:
@@ -389,8 +446,9 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 smat = m.materials.get(ho.surface) if ho.wall == "" and ho.surface else None
                 if smat and smat.src:  # an abyss rim: on the floor around the hole, the image's top edge facing in
                     inward = 1 if signed_area(pts) > 0 else -1
-                    out += _edge_surfaces(pts, shape_edges(ho), -inward * smat.thickness, 0, 0,
-                                          fill(ho.surface, inward > 0), di(ho.idx))
+                    out += _edge_surfaces(
+                        pts, shape_edges(ho), -inward * smat.thickness, 0, 0, fill(ho.surface, inward > 0), di(ho.idx)
+                    )
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
     rings = list(wall_rings(m))
     ring_segs = [list(ring_segments(m, *ring)) for ring in rings]
@@ -398,11 +456,23 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         mat = m.materials.get(r.wall) if r.wall else None
         if mat and mat.src:
             y0, y1 = -mat.thickness / 2, mat.thickness / 2
-            out.append(_band(a, b, y0, y1, (ka * y0, ka * y1) if va else (0, 0), (kb * y0, kb * y1) if vb else (0, 0),
-                             fill(r.wall, flipped), di(r.idx)))
+            out.append(
+                _band(
+                    a,
+                    b,
+                    y0,
+                    y1,
+                    (ka * y0, ka * y1) if va else (0, 0),
+                    (kb * y0, kb * y1) if vb else (0, 0),
+                    fill(r.wall, flipped),
+                    di(r.idx),
+                )
+            )
         elif r.wall is None:
-            out.append(f'<line{di(r.idx)} x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" '
-                       f'stroke="#222" stroke-width="0.15" stroke-linecap="square"/>')
+            out.append(
+                f'<line{di(r.idx)} x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" '
+                f'stroke="#222" stroke-width="0.15" stroke-linecap="square"/>'
+            )
     for (pts, srcs, flips), segs in zip(rings, ring_segs):
         for r in {id(src[0]): src[0] for src in srcs if src}.values():  # each element with edges on this ring
             wall, sid = m.materials.get(r.wall) if r.wall else None, room_surface(m, r)
@@ -422,11 +492,16 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     for d in m.doors:
         if d.kind == "door":
             t = DOOR_THICKNESS
-            out.append(_band(d.a, d.b, -t / 2, t / 2, (0, 0), (0, 0), "#8b5a2b", di(d.idx)).replace(
-                "/>", ' stroke="#3b2410" stroke-width="0.03"/>'))
+            out.append(
+                _band(d.a, d.b, -t / 2, t / 2, (0, 0), (0, 0), "#8b5a2b", di(d.idx)).replace(
+                    "/>", ' stroke="#3b2410" stroke-width="0.03"/>'
+                )
+            )
         elif editor:
-            out.append(f'<line{di(d.idx)} x1="{_f(d.a[0])}" y1="{_f(d.a[1])}" x2="{_f(d.b[0])}" y2="{_f(d.b[1])}" '
-                       f'stroke="#4af" stroke-width="0.12" stroke-dasharray="0.15 0.1" opacity="0.8"/>')
+            out.append(
+                f'<line{di(d.idx)} x1="{_f(d.a[0])}" y1="{_f(d.a[1])}" x2="{_f(d.b[0])}" y2="{_f(d.b[1])}" '
+                f'stroke="#4af" stroke-width="0.12" stroke-dasharray="0.15 0.1" opacity="0.8"/>'
+            )
 
     # object layers in document order; labels go on top of everything, lighting included, so they stay readable
     labels = []
@@ -441,15 +516,24 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                     if it.blend > 0:  # grow the polygon by blend, then fade it out across the edge with a blurred mask
                         mid, reg = f"blend-{it.idx}", _region(pts, 2 * it.blend)
                         out.append(_blur_mask(mid, reg, it.blend, f'<polygon points="{_pts(pts)}" fill="#fff"/>'))
-                        out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}" stroke="{f}" '
-                                   f'stroke-width="{_f(2 * it.blend)}" stroke-linejoin="round" pointer-events="visibleFill" mask="url(#{mid})"/>')
+                        out.append(
+                            f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}" stroke="{f}" '
+                            f'stroke-width="{_f(2 * it.blend)}" stroke-linejoin="round" pointer-events="visibleFill" mask="url(#{mid})"/>'
+                        )
                     else:
                         out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}"/>')
                     smat = m.materials.get(it.surface) if it.surface else None
                     if smat and smat.src:  # just outside the polygon, the image's top edge facing in
                         inward = 1 if signed_area(pts) > 0 else -1
-                        out += _edge_surfaces(pts, shape_edges(it), -inward * smat.thickness, 0, 0,
-                                              fill(it.surface, inward > 0), di(it.idx))
+                        out += _edge_surfaces(
+                            pts,
+                            shape_edges(it),
+                            -inward * smat.thickness,
+                            0,
+                            0,
+                            fill(it.surface, inward > 0),
+                            di(it.idx),
+                        )
             elif isinstance(it, Line):
                 mat = m.materials.get(it.material)
                 if mat and mat.src:
@@ -457,14 +541,17 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
             elif isinstance(it, Obj):
                 out.append(_obj(m, it, href, di))
             elif isinstance(it, Label):
-                labels.append(f'<text{di(it.idx)} x="{_f(it.x)}" y="{_f(it.y)}" font-size="{_f(it.size)}" '
-                           f'text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" '
-                           f'fill="#fff" stroke="#000" stroke-width="{_f(it.size / 12)}" paint-order="stroke">'
-                           f'{escape(it.text)}</text>')
+                labels.append(
+                    f'<text{di(it.idx)} x="{_f(it.x)}" y="{_f(it.y)}" font-size="{_f(it.size)}" '
+                    f'text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" '
+                    f'fill="#fff" stroke="#000" stroke-width="{_f(it.size / 12)}" paint-order="stroke">'
+                    f"{escape(it.text)}</text>"
+                )
         out.append("</g>")
 
     if lighting and m.ambient < 1:
         from .lighting import lighting_svg  # late import: lighting imports render
+
         out += lighting_svg(m)
     out += labels
     if grid:
@@ -475,18 +562,24 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
 
 def _obj(m: Map, o: Obj, href, di) -> str:
     k = m.classes.get(o.cls)
-    tf = (f'translate({_f(o.x)},{_f(o.y)}) rotate({_f(o.rot)}) '
-          f'scale({_f(-o.scale if o.flip else o.scale)},{_f(o.scale)})')
+    tf = (
+        f"translate({_f(o.x)},{_f(o.y)}) rotate({_f(o.rot)}) "
+        f"scale({_f(-o.scale if o.flip else o.scale)},{_f(o.scale)})"
+    )
     body = []
     if k:
         for s in k.sprites:
             if s.variants:
                 src = s.variants[variant_for(o, len(s.variants)) % len(s.variants)]
-                body.append(f'<image href="{escape(href(src))}" x="{_f(s.x)}" y="{_f(s.y)}" width="{_f(s.w)}" '
-                            f'height="{_f(s.h)}" preserveAspectRatio="none"/>')
+                body.append(
+                    f'<image href="{escape(href(src))}" x="{_f(s.x)}" y="{_f(s.y)}" width="{_f(s.w)}" '
+                    f'height="{_f(s.h)}" preserveAspectRatio="none"/>'
+                )
     if not body:  # unknown class or no sprite: a visible placeholder
-        body.append('<rect x="-0.5" y="-0.5" width="1" height="1" fill="#f0f" fill-opacity="0.4" '
-                    'stroke="#f0f" stroke-width="0.05"/>')
+        body.append(
+            '<rect x="-0.5" y="-0.5" width="1" height="1" fill="#f0f" fill-opacity="0.4" '
+            'stroke="#f0f" stroke-width="0.05"/>'
+        )
     return f'<g{di(o.idx)} transform="{tf}">{"".join(body)}</g>'
 
 
@@ -496,8 +589,14 @@ def grid_svg(w, h) -> str:
     return f'<g stroke="#000" stroke-opacity="0.35" stroke-width="0.02">{"".join(lines)}</g>'
 
 
-MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
-        ".gif": "image/gif", ".svg": "image/svg+xml"}
+MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+}
 
 
 def data_uri(path: Path) -> str:
@@ -506,6 +605,7 @@ def data_uri(path: Path) -> str:
 
 def render_png(m: Map, grid: bool = False, lighting: bool = True) -> bytes:
     import resvg_py
+
     cache = {}
     href = lambda p: cache.setdefault(p, data_uri(p))
     return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid, lighting=lighting)))

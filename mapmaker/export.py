@@ -1,4 +1,5 @@
 """Universal VTT (.dd2vtt) export: image + walls + doors + lights, all in grid units."""
+
 from __future__ import annotations
 
 import base64
@@ -33,9 +34,15 @@ def to_dd2vtt(m: Map) -> dict:
         if d.kind != "door":
             continue
         mid = ((d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2)
-        portals.append({"position": xy(mid), "bounds": [xy(d.a), xy(d.b)],
-                        "rotation": math.atan2(d.b[1] - d.a[1], d.b[0] - d.a[0]),
-                        "closed": True, "freestanding": False})
+        portals.append(
+            {
+                "position": xy(mid),
+                "bounds": [xy(d.a), xy(d.b)],
+                "rotation": math.atan2(d.b[1] - d.a[1], d.b[0] - d.a[0]),
+                "closed": True,
+                "freestanding": False,
+            }
+        )
     obj_los, lights = [], []
     for lay in m.layers:
         for it in lay.items:
@@ -46,12 +53,22 @@ def to_dd2vtt(m: Map) -> dict:
                 obj_los.append([xy(p) for p in outline])
             if k.light:
                 radius, color = k.light
-                lights.append({"position": xy((it.x, it.y)), "range": radius, "intensity": 1,
-                               "color": "ff" + color.lstrip("#").lower(), "shadows": True})
+                lights.append(
+                    {
+                        "position": xy((it.x, it.y)),
+                        "range": radius,
+                        "intensity": 1,
+                        "color": "ff" + color.lstrip("#").lower(),
+                        "shadows": True,
+                    }
+                )
     return {
         "format": 0.3,
-        "resolution": {"map_origin": {"x": 0, "y": 0}, "map_size": {"x": m.width, "y": m.height},
-                       "pixels_per_grid": m.ppc},
+        "resolution": {
+            "map_origin": {"x": 0, "y": 0},
+            "map_size": {"x": m.width, "y": m.height},
+            "pixels_per_grid": m.ppc,
+        },
         "line_of_sight": walls,
         "objects_line_of_sight": obj_los,
         "portals": portals,
