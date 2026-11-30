@@ -122,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(export_dd2vtt(m), headers={
                     "Content-Disposition": f'attachment; filename="{mp.name.split(".")[0]}.dd2vtt"'})
             self._send("not found", "text/plain", 404)
-        except Exception as e:  # report to the GUI instead of dropping the connection
+        except Exception as e:  # noqa: BLE001 -- report to the GUI instead of dropping the connection
             self._json({"error": f"{type(e).__name__}: {e}"}, 500)
 
     def _static(self, base: Path, rel: str):

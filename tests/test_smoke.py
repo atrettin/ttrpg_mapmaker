@@ -1,5 +1,6 @@
-import math
 import json
+import math
+import re
 import shutil
 from io import BytesIO
 from pathlib import Path
@@ -9,8 +10,6 @@ from PIL import Image
 from mapmaker import assets
 from mapmaker.export import to_dd2vtt
 from mapmaker.model import canonical, load
-import re
-
 from mapmaker.render import mitres, render_png, render_svg, wall_segments
 
 EX = Path(__file__).parent.parent / "examples" / "cinema"
@@ -276,6 +275,7 @@ def test_asset_add_and_seamless(tmp_path):
 
 def test_visibility_shadow_behind_wall():
     from shapely import Point, Polygon
+
     from mapmaker.lighting import light_origin, visibility
     _inside = lambda p, poly: Polygon(poly).contains(Point(p))
     box = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]

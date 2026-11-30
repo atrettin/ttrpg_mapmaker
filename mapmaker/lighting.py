@@ -1,6 +1,7 @@
 """Lights and shadows: visibility polygons per light, rendered as a masked darkness layer plus a coloured glow."""
 from __future__ import annotations
 
+import itertools
 import math
 from html import escape
 
@@ -57,7 +58,7 @@ def occluders(m: Map, skip=None):
         for it in lay.items:
             k = isinstance(it, Obj) and it is not skip and m.classes.get(it.cls)
             if k and k.blocks_sight and (outline := _obj_outline(m, it)):
-                segs += list(zip(outline, outline[1:]))
+                segs += list(itertools.pairwise(outline))
     return segs
 
 
@@ -92,8 +93,8 @@ def lighting_svg(m: Map) -> list[str]:
     # shortcut: lights outside every room and bridges over an abyss stay dark; add a lit-outdoors option when needed.
     floors = "".join(f'<path d="{floor_d(r)}" clip-rule="evenodd"/>' for r in m.rooms if len(r.points) >= 3)
     on_floor = ' clip-path="url(#lfloor)"' if floors else ""  # no rooms: light everything
-    return [f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}<clipPath id="lfloor">{floors}</clipPath>'
+    return [(f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}<clipPath id="lfloor">{floors}</clipPath>'
             f'<mask id="ldark" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
             f'<rect width="{w}" height="{h}" fill="#fff"/><g{on_floor}>{"".join(cuts)}</g></mask></defs>'
             f'<rect width="{w}" height="{h}" fill="#000" opacity="{_f(1 - m.ambient)}" mask="url(#ldark)"/>'
-            f'<g style="mix-blend-mode:screen"><g{on_floor}>{"".join(glows)}</g></g></g>']
+            f'<g style="mix-blend-mode:screen"><g{on_floor}>{"".join(glows)}</g></g></g>')]

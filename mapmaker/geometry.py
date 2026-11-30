@@ -45,7 +45,7 @@ if __name__ == "__main__":  # self-check: python -m mapmaker.geometry
     u = rings(shapely.union_all([polygon(a), polygon(b)], grid_size=GRID))
     assert len(u) == 1 and shapely.area(Polygon(u[0])) == 8  # shared edge: one ring, no seam
     tags = tag_edges(u[0], edges(lambda i: ("a", i), a) + edges(lambda i: ("b", i), b))
-    assert sorted(set(t[0] for t in tags)) == ["a", "b"] and ("a", 1) not in tags and ("b", 3) not in tags
+    assert sorted({t[0] for t in tags}) == ["a", "b"] and ("a", 1) not in tags and ("b", 3) not in tags
     shoelace = lambda r: sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(r, r[1:] + r[:1]))
     holed = rings(polygon([(0, 0), (6, 0), (6, 6), (0, 6)], [[(2, 2), (4, 2), (4, 4), (2, 4)]]))
     assert len(holed) == 2 and shoelace(holed[0]) > 0 > shoelace(holed[1])

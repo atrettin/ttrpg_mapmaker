@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import base64
+import itertools
 import math
 import zlib
 from functools import lru_cache
 from html import escape
 from pathlib import Path
 
-from PIL import Image
-
 import shapely
+from PIL import Image
 
 from . import geometry
 from .model import Area, Hole, Label, Line, Map, Obj, room_surface
@@ -295,7 +295,7 @@ def _line_bands(m: Map, ln: Line, fill, idx_attr):
     out, sfx, run = [], [], 0.0
     # shortcut: each segment stretches the image by its wider end, so a taper shows a small seam at every joint;
     # upgrade to a mesh/per-slice stretch if seams show on strong tapers
-    for i, (a, b) in enumerate(zip(pts, pts[1:])):
+    for i, (a, b) in enumerate(itertools.pairwise(pts)):
         ka, kb, wa, wb = mit[i][1], mit[i + 1][0], ws[i], ws[i + 1]
         out.append(_band(a, b, -wa / 2, wa / 2, (-ka * wa / 2, ka * wa / 2), (-kb * wb / 2, kb * wb / 2),
                          fill(ln.material, ln.flip), idx_attr, run, mat.thickness, (-wb / 2, wb / 2)))
