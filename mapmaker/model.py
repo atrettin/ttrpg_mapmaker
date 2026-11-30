@@ -128,6 +128,7 @@ class Klass:
     props: dict
     blocks_movement: bool
     blocks_sight: bool
+    shadow: bool
     light: tuple[float, str] | None
     file: Path
     chain: list[str] = field(default_factory=list)
@@ -454,14 +455,16 @@ def _parse_class(el, ctx: _Ctx):
             ctx.err(c, f"<{c.tag}> inside a class is not supported yet")
         else:
             ctx.warn(c, "unknown element, ignored")
+    bm = ctx.bool(el, "blocks_movement")
     return Klass(
         cid,
         ext,
         el.get("desc", ""),
         sprites,
         props,
-        ctx.bool(el, "blocks_movement"),
+        bm,
         ctx.bool(el, "blocks_sight"),
+        ctx.bool(el, "shadow", default=bm),
         light,
         ctx.path,
     )
@@ -870,6 +873,7 @@ def classes_json(m: Map, url) -> dict:
                 "props": k.props,
                 "blocks_movement": k.blocks_movement,
                 "blocks_sight": k.blocks_sight,
+                "shadow": k.shadow,
                 "light": k.light and {"radius": k.light[0], "color": k.light[1]},
                 "sprites": [
                     {"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}

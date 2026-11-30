@@ -605,8 +605,10 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 )
         out.append("</g>")
 
+    drop = DROP_FILTER if any("url(#drop)" in x for x in out) else ""
     out.insert(
-        defs_at, "<defs>" + "".join(_pattern(pid, mat, kind, href) for pid, (mat, kind) in used.items()) + "</defs>"
+        defs_at,
+        "<defs>" + "".join(_pattern(pid, mat, kind, href) for pid, (mat, kind) in used.items()) + drop + "</defs>",
     )
     if lighting and m.dark:
         from .lighting import lighting_svg  # late import: lighting imports render
@@ -617,6 +619,16 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         out.append(grid_svg(w, h))
     out.append("</svg>")
     return "\n".join(out)
+
+
+DROP_DX = DROP_DY = 0.06  # shadow offset, map cells (down-right)
+DROP_BLUR = 0.06  # shadow blur stdDeviation, map cells
+DROP_OPACITY = 0.5  # shadow darkness
+DROP_FILTER = (
+    '<filter id="drop" x="-50%" y="-50%" width="200%" height="200%">'
+    f'<feDropShadow dx="{DROP_DX}" dy="{DROP_DY}" stdDeviation="{DROP_BLUR}" flood-color="#000" '
+    f'flood-opacity="{DROP_OPACITY}"/></filter>'
+)
 
 
 def _obj(m: Map, o: Obj, href, di) -> str:
@@ -639,7 +651,9 @@ def _obj(m: Map, o: Obj, href, di) -> str:
             '<rect x="-0.5" y="-0.5" width="1" height="1" fill="#f0f" fill-opacity="0.4" '
             'stroke="#f0f" stroke-width="0.05"/>'
         )
-    return f'<g{di(o.idx)} transform="{tf}">{"".join(body)}</g>'
+    g = f'<g{di(o.idx)} transform="{tf}">{"".join(body)}</g>'
+    # the filter wraps the transform group so the offset stays in map space
+    return f'<g filter="url(#drop)">{g}</g>' if k and k.shadow else g
 
 
 def grid_svg(w, h) -> str:

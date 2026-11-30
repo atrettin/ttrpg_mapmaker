@@ -7,6 +7,7 @@ What works, what was deliberately left out, and known shortcuts. Design and reas
 commit as the feature. When you defer something new, or take a shortcut, add it here.
 
 ## Done
+- Furniture drop shadows: `<class shadow="true|false">`, default `blocks_movement`.
 - **MVP** (559352a): XML model + `check`, SVG/PNG render, `.dd2vtt` export (Roll20 import tested), `asset add`
   with seamless 1D/2D, `serve` GUI with live reload, stale-write protection (409 + replay), undo/redo,
   sprite variants, agent skill.
@@ -69,7 +70,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
-- **Render effects**: ambient occlusion and drop shadows (shadows cast by lights are done).
+- **Render effects**: ambient occlusion (drop shadows and shadows cast by lights are done).
 - **PDF print.**
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 

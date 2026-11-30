@@ -574,3 +574,18 @@ def test_edge_overrides(tmp_path):
     edit(mp, '<edge i="2" material="rock"/><edge i="0" wall="rock"/>', '<edge i="0"/><edge i="0" material="tiles"/>')
     errs = load(mp)[1].errors
     assert any("duplicate <edge" in e for e in errs)
+
+
+def test_drop_shadow(tmp_path):
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    svg = lambda: render_svg(load(mp)[0], lambda p: p.name)
+    wrap = '<g filter="url(#drop)">'
+    s = svg()
+    n_chair = len(re.findall(r'<obj [^>]*class="chair"', mp.read_text()))
+    n_screen = len(re.findall(r'<obj [^>]*class="screen"', mp.read_text()))
+    assert '<filter id="drop"' in s and s.count(wrap) == n_chair + n_screen  # trapdoor and lamp get none
+    edit(lib, '<class id="chair" blocks_movement="true"', '<class id="chair" shadow="false" blocks_movement="true"')
+    assert svg().count(wrap) == n_screen
+    edit(lib, '<class id="screen" blocks_movement="true"', '<class id="screen" shadow="false" blocks_movement="true"')
+    assert "#drop" not in svg()
