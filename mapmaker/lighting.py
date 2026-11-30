@@ -4,69 +4,49 @@ from __future__ import annotations
 import math
 from html import escape
 
+import numpy as np
+import shapely
+
+from . import geometry
 from .export import _obj_outline
 from .model import Map, Obj
-from .render import _f, _pts, floor_d, wall_segments
+from .render import _f, _pts, floor_d, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
 
 
-def _hit(o, d, a, b):
-    """Distance t along unit ray o + t*d to segment a-b, or None."""
-    ex, ey = b[0] - a[0], b[1] - a[1]
-    den = d[0] * ey - d[1] * ex
-    if abs(den) < 1e-12:
-        return None
-    wx, wy = a[0] - o[0], a[1] - o[1]
-    t = (wx * ey - wy * ex) / den
-    s = (wx * d[1] - wy * d[0]) / den
-    return t if t > 1e-9 and -1e-9 <= s <= 1 + 1e-9 else None
-
-
-def _dist(p, a, b):
-    """Distance from point p to segment a-b."""
-    ex, ey = b[0] - a[0], b[1] - a[1]
-    ll = ex * ex + ey * ey
-    t = 0.0 if ll < 1e-12 else max(0.0, min(1.0, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / ll))
-    return math.hypot(a[0] + t * ex - p[0], a[1] + t * ey - p[1])
-
-
-def inside(p, poly):
-    """Even-odd point-in-polygon test."""
-    x, y, c = p[0], p[1], False
-    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
-        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
-            c = not c
-    return c
-
-
 def light_origin(m: Map, p, segments):
-    """A light standing on a wall would shine through it to both sides: step it 0.01 off, preferring a spot inside
-    a room. shortcut: on a wall shared by two rooms the side is arbitrary; upgrade if sconces need a facing."""
-    clear = lambda c: all(_dist(c, a, b) > 1e-3 for a, b in segments)
+    """A light standing on a wall would shine through it to both sides: step it 0.01 off, preferring a spot on a
+    room's floor. shortcut: on a wall shared by two rooms the side is arbitrary; upgrade if sconces need a facing."""
+    walls = shapely.MultiLineString(segments)
+    clear = lambda c: not walls.dwithin(shapely.Point(c), 1e-3)
     if clear(p):
         return p
     cands = [c for k in range(8) if clear(c := (p[0] + 0.01 * math.cos(k * math.pi / 4),
                                                 p[1] + 0.01 * math.sin(k * math.pi / 4)))]
-    return next((c for c in cands if any(inside(c, r.points) for r in m.rooms)), cands[0] if cands else p)
+    floors = [geometry.polygon(shape(r), [shape(h) for h in r.holes if len(h.points) >= 3])
+              for r in m.rooms if len(r.points) >= 3]
+    return next((c for c in cands if any(f.contains(shapely.Point(c)) for f in floors)), cands[0] if cands else p)
 
 
 def visibility(origin, segments, radius):
     """Polygon (list of points, by angle) of what `origin` sees within `radius`, with `segments` [(a, b)] blocking."""
-    ox, oy = origin
-    near = [(a, b) for a, b in segments if _dist(origin, a, b) < radius]  # drop segments out of reach
-    angles = [2 * math.pi * i / ARC_RAYS for i in range(ARC_RAYS)]
-    for a, b in near:
-        for p in (a, b):
-            ang = math.atan2(p[1] - oy, p[0] - ox)
-            angles += [ang - 1e-4, ang, ang + 1e-4]
-    pts = []
-    for ang in sorted(x % (2 * math.pi) for x in angles):
-        d = (math.cos(ang), math.sin(ang))
-        t = min([radius] + [h for a, b in near if (h := _hit(origin, d, a, b)) is not None])
-        pts.append((ox + d[0] * t, oy + d[1] * t))
-    return pts
+    o = shapely.Point(origin)
+    seg = np.asarray(segments, float).reshape(-1, 2, 2)
+    # stretch each segment a hair past its ends, so a ray aimed exactly at a corner can't slip between two walls
+    lines = shapely.linestrings(seg + (seg - seg[:, ::-1]) * 1e-9)
+    keep = shapely.dwithin(lines, o, radius)  # drop segments out of reach
+    near, ends = lines[keep], seg[keep].reshape(-1, 2) - origin
+    ang = np.arctan2(ends[:, 1], ends[:, 0])
+    angles = np.sort(np.concatenate([2 * np.pi * np.arange(ARC_RAYS) / ARC_RAYS,
+                                     ang - 1e-4, ang, ang + 1e-4]) % (2 * np.pi))
+    d = np.column_stack([np.cos(angles), np.sin(angles)])
+    rays = shapely.linestrings(np.stack([np.broadcast_to(origin, d.shape), origin + radius * d], axis=1))
+    ri, si = shapely.STRtree(near).query(rays, predicate="intersects")  # (ray, segment) pairs that cross
+    t = np.full(len(rays), float(radius))
+    np.minimum.at(t, ri, shapely.distance(o, shapely.intersection(rays[ri], near[si])))  # nearest hit per ray
+    return [tuple(p) for p in (origin + t[:, None] * d).tolist()]
 
 
 def occluders(m: Map, skip=None):

@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.parsers import expat
 
+from . import geometry
+
 VERSION = "1"
 
 # Built-in base classes. New special-rule bases are new entries here (plus their manipulators in web/manipulators.js).
@@ -575,8 +577,9 @@ def load(path: str | Path) -> tuple[Map, Report]:
                                     surface(h) if "surface" in h.attrib else None if own_wall else room.surface,
                                     edges(h), ctx.bool(h, "smooth"))
                         # shortcut: tests the raw room polygon, not its smooth curve; upgrade if curved caves misfire
-                        if room.points and not all(_inside(p, room.points) for p in hole.points):
-                            ctx.err(h, "every hole vertex must lie inside its room")
+                        if len(room.points) >= 3 and len(hole.points) >= 3 and \
+                                not geometry.polygon(room.points).covers(geometry.polygon(hole.points)):
+                            ctx.err(h, "the hole must lie inside its room")
                         room.holes.append(hole)
                 elif c.tag == "door":
                     kind = c.get("kind", "door")
@@ -644,17 +647,6 @@ def _on_edge(d: Door, pts) -> bool:
         t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ln if ln else -1
         return ln and abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / ln < 1e-3 and -1e-3 <= t <= ln + 1e-3
     return any(on(d.a, a, b) and on(d.b, a, b) for a, b in zip(pts, pts[1:] + pts[:1]))
-
-
-def _inside(p, pts) -> bool:
-    """p lies inside the polygon or on its outline (ray casting)."""
-    if _on_edge(Door(0, "", p, p, ""), pts):
-        return True
-    x, y, ins = p[0], p[1], False
-    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
-        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
-            ins = not ins
-    return ins
 
 
 def room_surface(m: Map, room: Room) -> str | None:

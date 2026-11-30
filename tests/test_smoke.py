@@ -275,7 +275,9 @@ def test_asset_add_and_seamless(tmp_path):
 
 
 def test_visibility_shadow_behind_wall():
-    from mapmaker.lighting import inside as _inside, light_origin, visibility
+    from shapely import Point, Polygon
+    from mapmaker.lighting import light_origin, visibility
+    _inside = lambda p, poly: Polygon(poly).contains(Point(p))
     box = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
     poly = visibility((2, 5), box + [((5, 3), (5, 7))], 20)
     assert _inside((3, 5), poly) and _inside((8, 0.5), poly)  # in front of the wall, and around it
@@ -327,7 +329,12 @@ def test_room_holes(tmp_path):
     assert len(to_dd2vtt(m)["line_of_sight"]) == base_walls + 4
     edit(mp, 'points="6,6 8,6 8,8"', 'points="6,6 8,6 30,8"')
     _, r = load(mp)
-    assert any("every hole vertex must lie inside its room" in e for e in r.errors)
+    assert any("the hole must lie inside its room" in e for e in r.errors)
+    # a notched hall: every hole vertex is inside, but the hole's bottom edge crosses the notch
+    edit(mp, 'points="1,1 21,1 21,17 1,17"', 'points="1,1 21,1 21,17 11,9 1,17"')
+    edit(mp, 'points="6,6 8,6 30,8"', 'points="3,14 19,14 11,8"')
+    _, r = load(mp)
+    assert any("the hole must lie inside its room" in e for e in r.errors)
 
 
 def test_light_falls_only_on_floor():

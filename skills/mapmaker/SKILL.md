@@ -101,7 +101,7 @@ Library definitions:
   wall (and the room's `surface` override), facing out of the hole into the room: a pillar. `wall="<1d>"` picks
   another wall; `wall=""` means none, an abyss where the background shows through; its `surface` is then a rim strip
   on the floor around it (the image's top edge facing the hole). `smooth`, `edges`, `id`, `link` and `desc` work as on
-  rooms. `check` requires every hole vertex inside the room's (unsmoothed) polygon. Pillar walls block sight in dd2vtt.
+  rooms. `check` requires the whole hole inside the room's (unsmoothed) polygon. Pillar walls block sight in dd2vtt.
 - **Doors** must lie exactly on a room edge. They cut that wall (in every room that has the edge). `opening` = gap only.
 - **Lines**: the front of the 1D image faces the left of the direction of travel (first point → last). `flip="true"`
   turns it to the other side. Example: a line drawn left-to-right faces up; add flip to face down.
