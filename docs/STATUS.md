@@ -37,7 +37,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   in the GUI renumbers `<edge>` and `edges=`.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
-  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); room holes stay dark. `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
+  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (penumbra, scaled with the light's radius) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); room holes stay dark. `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
   map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
@@ -69,7 +69,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
-- **Render effects**: ambient occlusion and drop shadows (shadows cast by lights are done).
+- **Render effects**: ambient occlusion and drop shadows (soft shadows and fill light from lights are done; the penumbra is a uniform blur, not wider with distance from the occluder).
 - **PDF print.**
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 

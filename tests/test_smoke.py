@@ -344,6 +344,19 @@ def test_visibility_shadow_behind_wall():
     assert _inside((2, 5), on_wall) and not _inside((0.5, 5), on_wall)
 
 
+def test_bounce_fills_shadow_but_not_other_rooms():
+    from shapely import Point, Polygon
+
+    from mapmaker.lighting import bounce_region, visibility
+
+    rect = lambda x: [((x, 0), (x + 10, 0)), ((x + 10, 0), (x + 10, 10)), ((x + 10, 10), (x, 10)), ((x, 10), (x, 0))]
+    segs = rect(0) + rect(12) + [((5, 3), (5, 7))]  # a room with a pillar, and a walled room beside it
+    poly = visibility((2, 5), segs, 20)
+    fill = bounce_region((2, 5), segs, 20, poly)
+    assert not Polygon(poly).contains(Point(8, 5)) and fill.contains(Point(8, 5))  # behind the pillar: bounce only
+    assert not Polygon(poly).contains(Point(17, 5)) and not fill.contains(Point(17, 5))  # next room: neither
+
+
 def test_ambient_per_room_and_background(tmp_path):
     from mapmaker.lighting import ambient_regions
 
@@ -374,6 +387,7 @@ def test_lighting_only_when_ambient_below_one(tmp_path):
     svg = render_svg(m, str)
     assert svg.index('id="lighting"') < svg.index(">Lobby</text>")  # labels stay readable on top
     assert 'id="lighting"' in svg and 'id="lighting"' not in render_svg(m, str, lighting=False)
+    assert 'mask id="lc0"' in svg and 'mask id="lb0"' in svg and 'clipPath id="lc' not in svg  # soft shadows
     d = to_dd2vtt(m)
     assert d["environment"]["ambient_light"] == "ff404040"
     assert d["image"] == to_dd2vtt(load(EX / "main.map.xml")[0])["image"]  # unlit

@@ -138,7 +138,7 @@ Library definitions:
   and `blocks_sight` objects (their first sprite's rectangle) cast shadows; openings let light through; an object
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
-  street, a yard: lanterns outside a building); room holes (abysses) stay dark either way. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
+  street, a yard: lanterns outside a building); room holes (abysses) stay dark either way. Shadows have soft edges and a weak fill light bounced off nearby walls, so they are never fully black. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
   VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
