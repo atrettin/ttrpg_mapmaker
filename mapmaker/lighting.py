@@ -52,9 +52,10 @@ def visibility(origin, segments, radius):
     o = shapely.Point(origin)
     seg = np.asarray(segments, float).reshape(-1, 2, 2)
     # stretch each segment a hair past its ends, so a ray aimed exactly at a corner can't slip between two walls
-    lines = np.asarray(shapely.linestrings(seg + (seg - seg[:, ::-1]) * 1e-9))
+    grown = seg + (seg - seg[:, ::-1]) * 1e-9
+    lines = np.asarray(shapely.linestrings(grown))
     keep = shapely.dwithin(lines, o, radius)  # drop segments out of reach
-    near, ends = lines[keep], seg[keep].reshape(-1, 2) - origin
+    near, ends, grown = lines[keep], seg[keep].reshape(-1, 2) - origin, grown[keep] - origin
     ang = np.arctan2(ends[:, 1], ends[:, 0])
     angles = np.sort(
         np.concatenate([2 * np.pi * np.arange(ARC_RAYS) / ARC_RAYS, ang - 1e-4, ang, ang + 1e-4]) % (2 * np.pi)
@@ -63,7 +64,14 @@ def visibility(origin, segments, radius):
     rays = np.asarray(shapely.linestrings(np.stack([np.broadcast_to(origin, d.shape), origin + radius * d], axis=1)))
     ri, si = shapely.STRtree(near).query(rays, predicate="intersects")  # (ray, segment) pairs that cross
     t = np.full(len(rays), float(radius))
-    np.minimum.at(t, ri, shapely.distance(o, shapely.intersection(rays[ri], near[si])))  # nearest hit per ray
+    # distance along each ray to its segment: o + t*d = a + u*(b - a), by cross products (shapely's intersection
+    # geometries were the slow part); a ray running along a segment hits its nearer end
+    a, e, dr = grown[si, 0], grown[si, 1] - grown[si, 0], d[ri]
+    den = dr[:, 0] * e[:, 1] - dr[:, 1] * e[:, 0]
+    along = np.abs(den) < 1e-12
+    hit = (a[:, 0] * e[:, 1] - a[:, 1] * e[:, 0]) / np.where(along, 1, den)
+    hit = np.where(along, np.minimum(np.hypot(*a.T), np.hypot(*(a + e).T)), np.maximum(hit, 0))
+    np.minimum.at(t, ri, hit)  # nearest hit per ray
     return [tuple(p) for p in (origin + t[:, None] * d).tolist()]
 
 

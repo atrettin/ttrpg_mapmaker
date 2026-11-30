@@ -53,6 +53,12 @@ def _tangent(at, i):
 
 def _smooth(pts, closed, n=8, curved=None):
     """smooth(), plus the source edge of every output edge."""
+    out, src = _smooth_cached(tuple(map(tuple, pts)), closed, n, None if curved is None else tuple(curved))
+    return list(out), list(src)
+
+
+@lru_cache(maxsize=1024)  # pure: walls, lighting and AO smooth the same outlines many times per render
+def _smooth_cached(pts, closed, n, curved):
     m = len(pts)
     if m < (3 if closed else 2):
         return list(pts), list(range(max(m - (not closed), 0)))
