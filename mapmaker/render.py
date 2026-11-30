@@ -413,7 +413,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         if len(r.points) >= 3:
             holes = [ho for ho in r.holes if len(ho.points) >= 3]
             f = fill(r.floor) or "#c8c2b4"
-            group = groups.get(r.merge, [r])
+            group = groups.get(r.merge, [r]) if r.merge else [r]
             k = group.index(r)
             under = max((x.blend for x in group[k + 1 :]), default=0)
             if under:  # reach a little under later rooms that blend, so their fade never shows the background

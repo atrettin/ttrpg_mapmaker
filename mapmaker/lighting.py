@@ -43,7 +43,7 @@ def visibility(origin, segments, radius):
     o = shapely.Point(origin)
     seg = np.asarray(segments, float).reshape(-1, 2, 2)
     # stretch each segment a hair past its ends, so a ray aimed exactly at a corner can't slip between two walls
-    lines = shapely.linestrings(seg + (seg - seg[:, ::-1]) * 1e-9)
+    lines = np.asarray(shapely.linestrings(seg + (seg - seg[:, ::-1]) * 1e-9))
     keep = shapely.dwithin(lines, o, radius)  # drop segments out of reach
     near, ends = lines[keep], seg[keep].reshape(-1, 2) - origin
     ang = np.arctan2(ends[:, 1], ends[:, 0])
@@ -51,7 +51,7 @@ def visibility(origin, segments, radius):
         np.concatenate([2 * np.pi * np.arange(ARC_RAYS) / ARC_RAYS, ang - 1e-4, ang, ang + 1e-4]) % (2 * np.pi)
     )
     d = np.column_stack([np.cos(angles), np.sin(angles)])
-    rays = shapely.linestrings(np.stack([np.broadcast_to(origin, d.shape), origin + radius * d], axis=1))
+    rays = np.asarray(shapely.linestrings(np.stack([np.broadcast_to(origin, d.shape), origin + radius * d], axis=1)))
     ri, si = shapely.STRtree(near).query(rays, predicate="intersects")  # (ray, segment) pairs that cross
     t = np.full(len(rays), float(radius))
     np.minimum.at(t, ri, shapely.distance(o, shapely.intersection(rays[ri], near[si])))  # nearest hit per ray
@@ -74,10 +74,10 @@ def lights(m: Map):
     """(obj, radius, color) for every object whose class has a <light> (hidden layers too: the light is the object's
     property, not its picture)."""
     return [
-        (it, *m.classes[it.cls].light)
+        (it, *k.light)
         for lay in m.layers
         for it in lay.items
-        if isinstance(it, Obj) and it.cls in m.classes and m.classes[it.cls].light
+        if isinstance(it, Obj) and (k := m.classes.get(it.cls)) and k.light
     ]
 
 

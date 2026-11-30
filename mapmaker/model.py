@@ -8,6 +8,7 @@ import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from xml.parsers import expat
 
 from . import geometry
@@ -100,7 +101,7 @@ class Report:
 @dataclass
 class Material:
     id: str
-    src: Path
+    src: Path | None  # None when the file is missing (reported by check)
     tile: str  # "1d" | "2d"
     size: float | None  # 2d: cells per tile edge; 1d: tile length in cells (None = keep aspect)
     thickness: float
@@ -137,8 +138,8 @@ class Klass:
 class Room:
     idx: int
     id: str
-    floor: str
-    wall: str
+    floor: str | None
+    wall: str | None  # None = no wall material: drawn as a thin line
     points: list[tuple[float, float]]
     flip: bool
     desc: str
@@ -259,6 +260,7 @@ class Map:
 class _Ctx:
     def __init__(self, path: Path, lines, report: Report):
         self.path, self.lines, self.r = path, lines, report
+        self.root = path.parent  # the project folder; libraries use their map's folder
 
     def where(self, el):
         return f"{self.path.name}:{self.lines.get(el, '?')} <{el.tag}>"
@@ -295,8 +297,8 @@ class _Ctx:
         pts = self.points(el, attr, minimum=1)
         return pts[0] if pts else (0.0, 0.0)
 
-    def points(self, el, attr="points", minimum=2, widths=False):
-        """widths=True (lines): a point may carry a third value, its band width."""
+    def points(self, el, attr="points", minimum=2, widths=False) -> list[Any]:
+        """(x, y) tuples; widths=True (lines): a point may carry a third value, its band width."""
         raw = el.get(attr)
         if raw is None:
             self.err(el, f"missing attribute '{attr}'")
@@ -455,7 +457,6 @@ def load(path: str | Path) -> tuple[Map, Report]:
         r.errors.append(f"{path.name}: {e}")
         return m, r
     ctx = _Ctx(path, lines, r)
-    ctx.root = path.parent
     if root.tag != "map":
         ctx.err(root, "root element must be <map>")
         return m, r
@@ -652,7 +653,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     lay.items.append(
                         Area(
                             idx[c],
-                            need_mat(c, "material", "2d"),
+                            need_mat(c, "material", "2d") or "",
                             ctx.points(c, minimum=3),
                             surface(c) or None,
                             edges(c),
@@ -668,7 +669,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     lay.items.append(
                         Line(
                             idx[c],
-                            need_mat(c, "material", "1d"),
+                            need_mat(c, "material", "1d") or "",
                             ctx.points(c, minimum=2, widths=True),
                             ctx.bool(c, "flip"),
                             width,
@@ -678,7 +679,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         )
                     )
                 elif c.tag == "obj":
-                    cid = c.get("class")
+                    cid = c.get("class", "")
                     k = m.classes.get(cid)
                     if not k:
                         ctx.err(c, f"unknown class '{cid}'")
@@ -732,8 +733,8 @@ def _on_edge(d: Door, pts) -> bool:
     return any(on(d.a, a, b) and on(d.b, a, b) for a, b in zip(pts, pts[1:] + pts[:1]))
 
 
-def room_surface(m: Map, room: Room) -> str | None:
-    """The surface material a room's walls get: its own `surface`, else its wall material's default."""
+def room_surface(m: Map, room: Room | Hole) -> str | None:
+    """The surface material a room's (or hole's) walls get: its own `surface`, else its wall material's default."""
     if room.surface is not None:
         return room.surface or None
     mat = m.materials.get(room.wall) if room.wall else None

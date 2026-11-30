@@ -20,6 +20,12 @@ def copy_example(tmp_path):
     return tmp_path / "p" / "main.map.xml"
 
 
+def find(pattern, text):
+    m = re.search(pattern, text)
+    assert m, pattern
+    return m
+
+
 def edit(path, old, new):
     path.write_text(path.read_text().replace(old, new))
 
@@ -162,7 +168,7 @@ def test_area_blend(tmp_path):
     px = lambda mm: Image.open(BytesIO(render_png(mm))).convert("RGB").getpixel((2400, 1000))  # rug's left outline
     assert px(m) != px(load(EX / "main.map.xml")[0])  # resvg applies the mask: the outline is half faded
     for bad in ("-1", "nan", "soft"):
-        edit(mp, re.search(r'blend="[^"]*"', mp.read_text()).group(0), f'blend="{bad}"')
+        edit(mp, find(r'blend="[^"]*"', mp.read_text()).group(0), f'blend="{bad}"')
         _, r = load(mp)
         assert any("'blend'" in e for e in r.errors), bad
 
@@ -188,8 +194,8 @@ def world(poly):
     """The world coordinates of a rendered <polygon>'s points, applying its transform list."""
     import math
 
-    pts = [tuple(map(float, p.split(","))) for p in re.search(r'points="([^"]*)"', poly).group(1).split()]
-    for op, args in reversed(re.findall(r"(\w+)\(([^)]*)\)", re.search(r'transform="([^"]*)"', poly).group(1))):
+    pts = [tuple(map(float, p.split(","))) for p in find(r'points="([^"]*)"', poly).group(1).split()]
+    for op, args in reversed(re.findall(r"(\w+)\(([^)]*)\)", find(r'transform="([^"]*)"', poly).group(1))):
         v = [float(a) for a in args.split(",")]
         if op == "translate":
             pts = [(x + v[0], y + v[1]) for x, y in pts]
@@ -282,8 +288,11 @@ def test_asset_add_and_seamless(tmp_path):
     m, r = load(mp)
     assert r.errors == []
     assert m.materials["grass"].tile == "2d" and len(m.classes["crate"].sprites[0].variants) == 2
-    out = Image.open(m.materials["grass"].src).convert("RGB")
+    src = m.materials["grass"].src
+    assert src
+    out = Image.open(src).convert("RGB")
     left, right = out.getpixel((0, 32)), out.getpixel((63, 32))
+    assert isinstance(left, tuple) and isinstance(right, tuple)
     assert max(abs(a - b) for a, b in zip(left, right)) < 20  # edges now match
 
 
@@ -339,7 +348,7 @@ def test_room_holes(tmp_path):
     hall = m.rooms[0]
     pillar, abyss = hall.holes
     assert r.errors == [] and pillar.wall == "brick" and abyss.wall == ""
-    floor = re.search(rf'<path data-idx="{hall.idx}" d="([^"]*)" fill-rule="evenodd"', text).group(1)
+    floor = find(rf'<path data-idx="{hall.idx}" d="([^"]*)" fill-rule="evenodd"', text).group(1)
     assert floor.count("M") == 3  # outer ring + both holes
     segs = [s for s in wall_segments(m) if s[0] is pillar]
     assert len(segs) == 4 and not any(s[0] is abyss for s in wall_segments(m))
@@ -361,7 +370,7 @@ def test_room_holes(tmp_path):
 def test_light_falls_only_on_floor():
     m, _ = load(EX / "grotto.map.xml")
     svg = render_svg(m, str)
-    floor = re.search(r'<clipPath id="lfloor">(.*?)</clipPath>', svg).group(1)
+    floor = find(r'<clipPath id="lfloor">(.*?)</clipPath>', svg).group(1)
     assert floor.count("<path") == len(m.rooms) and 'clip-rule="evenodd"' in floor  # outer rings minus holes
     assert svg.count('<g clip-path="url(#lfloor)">') == 2  # the mask's light cut-outs and the glow
 
