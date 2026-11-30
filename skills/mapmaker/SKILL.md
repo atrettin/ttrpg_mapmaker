@@ -39,7 +39,7 @@ project/
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
   <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
-    <background color="#1b1b1b"/>                                    <!-- or material="<material>" -->
+    <background color="#1b1b1b"/>                                    <!-- or material="<material>"; lit="true": see Lights -->
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
     <room id="cave" floor="stone" wall="rock" smooth="true" points="...">
       <edge i="2" smooth="false" wall="brick"/>                      <!-- per-edge override: edge 2 straight, brick -->
@@ -135,8 +135,9 @@ Library definitions:
 - **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
   all. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors
   and `blocks_sight` objects (their first sprite's rectangle) cast shadows; openings let light through; an object
-  never shadows its own light. Light falls only on room floors: abysses (`wall=""` holes) and everything outside
-  the rooms stay at ambient. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
+  never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
+  abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
+  street, a yard: lanterns outside a building); room holes (abysses) stay dark either way. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
   VTT lights it from the exported lights and ambient).
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells

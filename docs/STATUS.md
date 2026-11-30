@@ -37,7 +37,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   in the GUI renumbers `<edge>` and `edges=`.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
-  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Light falls only on room floors (abysses and the outside stay dark). Labels
+  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); room holes stay dark. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
 - Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
@@ -69,8 +69,6 @@ with "not supported yet", so turning them on later doesn't change existing files
   everything.
 - **Window portals** in `.dd2vtt`.
 - **Render effects**: ambient occlusion and drop shadows (shadows cast by lights are done).
-- **Light outside rooms**: light falls only on room floors, so outdoor lights next to a building and bridges
-  over an abyss stay dark.
 - **PDF print.**
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 
@@ -78,6 +76,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Class editor for composite classes**: draw them on the canvas in local space (needs composite classes first).
 - **Light and prop editing** in the class inspector (shown read-only; edit them in the XML).
 - **Door flip / door-swing manipulator.**
+- **Safari performance**: the GUI is much slower in Safari than in Chrome on lit maps (masks, clip paths and
+  blend modes of the lighting overlay); profile there, maybe rasterise the lighting layer.
 - **Per-vertex corners**: a curved edge next to a straight one keeps a kink (intended, e.g. a bay window); a
   per-vertex tangent mode (`<vertex i>`) would plug into `_tangent` in render.py and `smoothEdges` in manipulators.js.
 - **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.

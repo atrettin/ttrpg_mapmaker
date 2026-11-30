@@ -17,6 +17,8 @@
     <material id="gravel" src="assets/gravel.png" tile="2d" size="3" desc="Loose grey-brown gravel and pebbles on packed grit." />
     <material id="slate" src="assets/slate.png" tile="2d" size="3" desc="Dark wet slate plates with fine cracks, glistening with seep water." />
     <material id="moss" src="assets/moss.png" tile="2d" size="3" desc="Damp moss cushions over dark soil." />
+    <material id="concrete" src="assets/concrete.png" tile="2d" size="3" desc="Grey poured concrete with grit, pits and slab joints; pavement, yards and streets outside buildings." />
+    <material id="bridge" src="assets/bridge.png" tile="1d" thickness="1.2" size="0.8" desc="Wooden plank bridge with rope edges, for a line across a gap or abyss; one tile is two planks; set width= to change it." />
   </materials>
   <classes>
     <class id="chair" blocks_movement="true" desc="Cinema seat with armrests, 1x1 cell. Its front (the side you face when seated) points +y (down) at rot=0; use rot=180 to face a screen above.">
@@ -54,6 +56,12 @@
       <sprite w="0.6" h="1.2">
         <variant src="assets/ladder.png" />
       </sprite>
+    </class>
+    <class id="lantern" desc="Iron street lantern seen from above, 0.7x0.7 cells, square so orientation does not matter. Emits warm light.">
+      <sprite w="0.7" h="0.7">
+        <variant src="assets/lantern.png" />
+      </sprite>
+      <light radius="6" color="#ffd890" />
     </class>
   </classes>
 </library>

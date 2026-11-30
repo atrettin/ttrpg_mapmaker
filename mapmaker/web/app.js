@@ -425,6 +425,7 @@ function renderPanels() {
   bgSel.replaceChildren(new Option('no texture', ''));
   for (const [id, m] of Object.entries(S.info.materials)) bgSel.add(new Option(id, id));
   bgSel.value = bg?.getAttribute('material') || '';
+  $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
 
   // materials
   const mats = $('#materials');
@@ -1176,6 +1177,7 @@ const bgEdit = attrs => edit(S.mapPath, doc => {
 });
 $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
 $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
+$('#bg-lit').onchange = e => bgEdit({ lit: e.target.checked ? 'true' : null });
 
 // import
 async function uploadAsset(file, params) {  // -> {id, file} or null (error shown)

@@ -267,6 +267,7 @@ class Map:
     background_color: str = "#000000"
     ambient: float = 1.0  # light level of unlit areas; 1 = no lighting pass
     background_material: str | None = None
+    background_lit: bool = False  # the background is ground (a yard, a street): light falls on it
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
     rooms: list[Room] = field(default_factory=list)
@@ -640,6 +641,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 if c.tag == "background":
                     m.background_color = c.get("color", "#000000")
                     m.background_material = need_mat(c, "material", optional=True)
+                    m.background_lit = ctx.bool(c, "lit")
                 elif c.tag == "room":
                     room = Room(
                         idx[c],

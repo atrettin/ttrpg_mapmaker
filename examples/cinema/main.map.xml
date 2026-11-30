@@ -1,7 +1,7 @@
-<map version="1" name="Cinema" width="32" height="18" ppc="100">
+<map version="1" name="Cinema" width="35" height="18" ppc="100" ambient="0.4">
   <include src="library.xml" />
   <base locked="true">
-    <background color="#1b1b1b" />
+    <background color="#1b1b1b" material="concrete" lit="true" />
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="Main screening hall." />
     <room id="lobby" floor="tiles" wall="brick" points="21,5 31,5 31,13 21,13" desc="Lobby with ticket counter." />
     <door id="hall-door" kind="door" from="21,8" to="21,10" />
@@ -60,8 +60,16 @@
     <obj class="chair" x="15.5" y="14.5" rot="180" />
     <obj class="lamp" x="22.5" y="5.8" />
     <obj class="lamp" x="30.2" y="12.2" />
+    <obj class="lantern" x="33" y="6" desc="Street lantern by the entrance." />
+    <obj class="lantern" x="33" y="12" desc="Street lantern by the entrance." />
+    <obj class="lantern" x="26" y="2.8" desc="Lantern over the side yard behind the lobby." />
+    <obj class="lantern" x="26" y="15.2" desc="Lantern over the side yard in front of the lobby." />
   </layer>
   <layer id="gm" name="GM notes" gm="true">
     <label x="26" y="12" text="Lobby" size="0.6" />
+    <obj class="lamp" x="19.5" y="2.5" />
+    <obj class="lamp" x="2.5" y="2.5" />
+    <obj class="lamp" x="2.5" y="14.5" />
+    <obj class="lamp" x="19.5" y="14.5" />
   </layer>
 </map>

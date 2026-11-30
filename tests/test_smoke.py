@@ -5,11 +5,12 @@ import shutil
 from io import BytesIO
 from pathlib import Path
 
+import shapely
 from PIL import Image
 
 from mapmaker import assets
 from mapmaker.export import to_dd2vtt
-from mapmaker.model import canonical, load
+from mapmaker.model import Line, canonical, load
 from mapmaker.render import edge_of, mitres, render_png, render_svg, shape, smooth, wall_segments
 
 EX = Path(__file__).parent.parent / "examples" / "cinema"
@@ -278,7 +279,7 @@ def test_any_material_anywhere(tmp_path):
 def test_render_png_size():
     m, _ = load(EX / "main.map.xml")
     im = Image.open(BytesIO(render_png(m)))
-    assert im.size == (3200, 1800)
+    assert im.size == (3500, 1800)
 
 
 def test_dd2vtt():
@@ -286,7 +287,9 @@ def test_dd2vtt():
     d = json.loads(json.dumps(to_dd2vtt(m)))
     assert d["resolution"]["pixels_per_grid"] == 100
     assert len(d["portals"]) == 1  # the opening is not a portal
-    assert len(d["lights"]) == 2 and d["lights"][0]["color"] == "ffffcc88"
+    from mapmaker.lighting import lights
+
+    assert len(d["lights"]) == len(lights(m)) > 0 and d["lights"][0]["color"] == "ffffcc88"
     # hall: 3 whole edges + right edge split by the door; lobby: 2 whole edges + left (door) and right (opening) split
     assert len(d["line_of_sight"]) == (3 + 2) + (2 + 2 + 2)
 
@@ -338,6 +341,7 @@ def test_visibility_shadow_behind_wall():
 
 def test_lighting_only_when_ambient_below_one(tmp_path):
     mp = copy_example(tmp_path)
+    edit(mp, ' ambient="0.4"', "")
     m, _ = load(mp)
     assert 'id="lighting"' not in render_svg(m, str)
     edit(mp, 'ppc="100"', 'ppc="100" ambient="0.25"')
@@ -387,12 +391,33 @@ def test_room_holes(tmp_path):
     assert any("the hole must lie inside its room" in e for e in r.errors)
 
 
-def test_light_falls_only_on_floor():
-    m, _ = load(EX / "grotto.map.xml")
+def test_light_falls_on_floors_lines_and_areas(tmp_path):
+    from mapmaker.lighting import lit_geometry
+
+    mp = copy_example(tmp_path).parent / "grotto.map.xml"
+    m, _ = load(mp)
+    lit = lit_geometry(m)
+    on = lambda x, y: lit.contains(shapely.Point(x, y))
+    assert on(5, 5) and on(25.3, 15) and not on(24.5, 15)  # a floor, the bridge, the abyss beside it
+    assert not on(1, 10)  # a void background stays dark
     svg = render_svg(m, str)
-    floor = find(r'<clipPath id="lfloor">(.*?)</clipPath>', svg).group(1)
-    assert floor.count("<path") == len(m.rooms) and 'clip-rule="evenodd"' in floor  # outer rings minus holes
+    clip = find(r'<clipPath id="lfloor">(.*?)</clipPath>', svg).group(1)
+    assert clip.count("<path") == 1 and 'clip-rule="evenodd"' in clip  # one union, holes as inner rings
     assert svg.count('<g clip-path="url(#lfloor)">') == 2  # the mask's light cut-outs and the glow
+    edit(mp, '<background color="#000000"', '<background color="#000000" lit="true"')
+    m, _ = load(mp)
+    lit = lit_geometry(m)
+    assert m.background_lit and on(1, 10) and not on(24.5, 15)  # ground lit, the abyss still dark
+
+
+def test_line_outline_covers_a_bridge():
+    from mapmaker.lighting import line_outline
+
+    m, _ = load(EX / "grotto.map.xml")
+    ln = next(it for lay in m.layers for it in lay.items if isinstance(it, Line))
+    ln.points, ln.smooth, ln.width, ln.edge_props = [(0, 0), (4, 0, 2)], False, 1.0, {}
+    o = line_outline(m, ln)
+    assert o.contains(shapely.Point(2, 0.7)) and not o.contains(shapely.Point(0.3, 0.6))  # tapers from 1 to 2
 
 
 def test_grotto_halls_are_merged_rooms():

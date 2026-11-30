@@ -11,8 +11,8 @@ import shapely
 
 from . import geometry
 from .export import _obj_outline
-from .model import Map, Obj
-from .render import _f, _pts, floor_d, shape, wall_segments
+from .model import Area, Line, Map, Obj
+from .render import _f, _pts, line_widths, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
@@ -30,12 +30,13 @@ def light_origin(m: Map, p, segments):
         for k in range(8)
         if clear(c := (p[0] + 0.01 * math.cos(k * math.pi / 4), p[1] + 0.01 * math.sin(k * math.pi / 4)))
     ]
-    floors = [
-        geometry.polygon(shape(r), [shape(h) for h in r.holes if len(h.points) >= 3])
-        for r in m.rooms
-        if len(r.points) >= 3
-    ]
-    return next((c for c in cands if any(f.contains(shapely.Point(c)) for f in floors)), cands[0] if cands else p)
+    return next((c for c in cands if any(f.contains(shapely.Point(c)) for f in floors(m))), cands[0] if cands else p)
+
+
+def floors(m: Map):
+    """Each room's floor as a shapely polygon, holes cut out."""
+    holes = lambda r: [shape(h) for h in r.holes if len(h.points) >= 3]
+    return [geometry.polygon(shape(r), holes(r)) for r in m.rooms if len(r.points) >= 3]
 
 
 def visibility(origin, segments, radius):
@@ -81,6 +82,41 @@ def lights(m: Map):
     ]
 
 
+def line_outline(m: Map, ln: Line):
+    """The outline of a line's band: a quad per segment, discs at the joints (round joins; good enough to clip
+    light to)."""
+    pts, ws = line_widths(m, ln)
+    parts = [shapely.Point(p[:2]).buffer(w / 2) for p, w in zip(pts, ws) if w > 0]
+    for (a, b), (wa, wb) in zip(itertools.pairwise(pts), itertools.pairwise(ws)):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        n = math.hypot(dx, dy)
+        if n > 0:
+            nx, ny = -dy / n / 2, dx / n / 2
+            q = [(a[0] + nx * wa, a[1] + ny * wa), (b[0] + nx * wb, b[1] + ny * wb)]
+            q += [(b[0] - nx * wb, b[1] - ny * wb), (a[0] - nx * wa, a[1] - ny * wa)]
+            parts.append(shapely.Polygon(q))
+    return shapely.union_all(parts)
+
+
+def lit_geometry(m: Map):
+    """Everything light falls on, as one union (one clip path: Chromium in VS Code mis-clips a clipPath
+    of many overlapping children): room floors, the background when it is ground (`<background lit>`; room holes
+    stay dark), and the areas and lines of visible layers (a bridge over an abyss, a path outside). Walls are
+    centred on the outline, so their inner half is lit."""
+    parts = floors(m)
+    if m.background_lit:
+        holes = [shape(h) for r in m.rooms for h in r.holes if len(h.points) >= 3]
+        ground = shapely.box(0, 0, m.width, m.height)
+        parts.append(ground.difference(shapely.union_all([geometry.polygon(h) for h in holes])) if holes else ground)
+    for lay in m.layers:
+        for it in lay.items if lay.visible else ():
+            if isinstance(it, Area) and len(it.points) >= 3:
+                parts.append(geometry.polygon(shape(it)))
+            elif isinstance(it, Line) and len(it.points) >= 2:
+                parts.append(line_outline(m, it))
+    return shapely.union_all(parts, grid_size=geometry.GRID)
+
+
 def lighting_svg(m: Map) -> list[str]:
     """Darkness at opacity 1-ambient over the whole map, cut away by each light's falloff inside its visibility
     polygon, then a faint glow of the light's colour in the same clip."""
@@ -102,11 +138,9 @@ def lighting_svg(m: Map) -> list[str]:
         )
         cuts.append(f'<circle {c} fill="url(#lg{i})" clip-path="url(#lc{i})"/>')
         glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
-    # light falls only on floor: abysses and the space outside the rooms stay at ambient. Walls are centred on the
-    # outline, so their inner half is lit.
-    # shortcut: lights outside every room and bridges over an abyss stay dark; add a lit-outdoors option when needed.
-    floors = "".join(f'<path d="{floor_d(r)}" clip-rule="evenodd"/>' for r in m.rooms if len(r.points) >= 3)
-    on_floor = ' clip-path="url(#lfloor)"' if floors else ""  # no rooms: light everything
+    lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
+    floors = f'<path d="{lit}" clip-rule="evenodd"/>' if lit else ""
+    on_floor = ' clip-path="url(#lfloor)"' if lit else ""  # nothing to light on: light everything
     return [
         (
             f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}<clipPath id="lfloor">{floors}</clipPath>'

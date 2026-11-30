@@ -337,24 +337,28 @@ def _rims(m: Map, el, pts, fill, idx_attr, where=lambda e: True):
     return out
 
 
+def line_widths(m: Map, ln: Line):
+    """The line's drawn points (smoothed if it is) and the band's width at each."""
+    w = ln.width or m.materials[ln.material].thickness
+    if any(len(p) > 2 for p in ln.points):  # fill in the missing widths before smoothing, so they interpolate
+        full = [(p[0], p[1], p[2] if len(p) > 2 else w) for p in ln.points]
+        c = curved(ln)
+        pts = smooth(full, False, curved=c) if any(c) else full
+        return pts, [max(0.0, p[2]) for p in pts]  # the curve can overshoot below 0 between thin points
+    pts = shape(ln)
+    return pts, [w] * len(pts)
+
+
 def _line_bands(m: Map, ln: Line, fill, idx_attr):
     """A line's band (mitred joints, square ends, the pattern running on through the joints), then its side
     surfaces: inside the band along its left (edge 0) and right (edge 1) side, the image's top edge facing in.
     A point's third value is the band's width there (a taper); the joints offset each side by half the joint's width
     along the mitre, so both outlines stay continuous."""
     mat = m.materials[ln.material]
-    w = ln.width or mat.thickness
     sides = [s for s in (0, 1) if ln.edges is None or s in ln.edges]
     # (y0, y1) of side s of a band of width w, for a strip st thick
     strip = lambda s, w, st: (-w / 2, -w / 2 + st) if s == 0 else (w / 2 - st, w / 2)
-    if any(len(p) > 2 for p in ln.points):  # fill in the missing widths before smoothing, so they interpolate
-        full = [(p[0], p[1], p[2] if len(p) > 2 else w) for p in ln.points]
-        c = curved(ln)
-        pts = smooth(full, False, curved=c) if any(c) else full
-        ws = [max(0.0, p[2]) for p in pts]  # the curve can overshoot below 0 between thin points
-    else:
-        pts = shape(ln)
-        ws = [w] * len(pts)
+    pts, ws = line_widths(m, ln)
     src = edge_of(ln)
     mit = mitres(pts, False)
     out, sfx, run = [], [], 0.0
