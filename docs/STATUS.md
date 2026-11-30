@@ -23,8 +23,18 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   lobby has stairs up to a projection booth (booth.map.xml).
 - Terrain blending: `blend="0.5"` on `<area>` fades its edge over that many cells (a blurred mask), so it merges
   into the floor beneath. An edge `surface` stays sharp.
+- Line end caps: `fade="true"` on `<line>` fades both ends out (blurred centre-line mask; fade length ~ the band's widest width, not configurable). Toggle "Fade ends" in the inspector.
 - Curves: `smooth="true"` on `<room>`, `<area>` and `<line>` draws a Catmull-Rom curve through the vertices (caves,
   round path bends). Smooth button / C key in the GUI (C while drawing makes the new shape smooth).
+- Per-edge settings: `<edge i="…">` children of rooms, holes, areas and lines override `smooth` and the edge's
+  material (room/hole `wall` and `surface`, area `surface`, line `material` and `surface`); `wall=""` leaves an edge
+  open. The edge inspector deletes an edge too (Del): a line loses an end segment or splits in two, a closed shape
+  merges the edge's two vertices.
+- Any material fits any use (a 2d carpet as a line or wall, a 1d strip tiled on a floor); `tile` only says how the
+  image was made. The SVG holds only the patterns a map uses.
+  Doors work on straight edges of smooth rooms. GUI: select a shape, click one of its edges (or its midpoint
+  handle) for the edge inspector; Esc / the back button / a click inside the shape returns. Vertex insert/remove
+  in the GUI renumbers `<edge>` and `edges=`.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
   `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Light falls only on room floors (abysses and the outside stay dark). Labels
@@ -67,7 +77,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Class editor for composite classes**: draw them on the canvas in local space (needs composite classes first).
 - **Light and prop editing** in the class inspector (shown read-only; edit them in the XML).
 - **Door flip / door-swing manipulator.**
-- **Edge picking**: click an edge of a room or area to toggle its surface (`edges` is a text field for now).
+- **Per-vertex corners**: a curved edge next to a straight one keeps a kink (intended, e.g. a bay window); a
+  per-vertex tangent mode (`<vertex i>`) would plug into `_tangent` in render.py and `smoothEdges` in manipulators.js.
 - **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.
 - **Multi-select, copy/paste.**
 - **Z-order buttons** (Forward, Backward, Front, Back) to reorder any element within its layer, rooms in `<base>`
@@ -90,7 +101,10 @@ Simplifications that work for now; revisit if they cause trouble.
 - A tapered line stretches its image per segment by the segment's wider end, so the texture height jumps a little at
   each joint ([render.py](../mapmaker/render.py)).
 - Line side surfaces cover the whole length; to rail only part of a path, split it into two lines.
-- Doors on smooth rooms are not supported yet (`check` rejects them): the wall follows the curve, not the edge.
+- Doors must lie on a straight edge (`check` rejects curved ones; make the edge `<edge i smooth="false">`).
+- Where two edges with different wall materials meet, both are mitred with their own thickness, so a thick and a
+  thin wall leave a small step at the corner. A wall ending next to an open (`wall=""`) edge ends square.
+- `<edge i>` indices are positional: an agent that inserts or removes points must renumber them (the GUI does).
 - `check` tests hole vertices against the room's raw polygon, not its smooth curve, and doesn't detect holes that
   overlap each other or cross the room's outline between vertices ([model.py](../mapmaker/model.py)).
 - Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot

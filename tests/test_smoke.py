@@ -10,7 +10,7 @@ from PIL import Image
 from mapmaker import assets
 from mapmaker.export import to_dd2vtt
 from mapmaker.model import canonical, load
-from mapmaker.render import mitres, render_png, render_svg, wall_segments
+from mapmaker.render import edge_of, mitres, render_png, render_svg, shape, smooth, wall_segments
 
 EX = Path(__file__).parent.parent / "examples" / "cinema"
 
@@ -106,7 +106,15 @@ def test_smooth_room_and_door_check(tmp_path):
     mp = copy_example(tmp_path)
     edit(mp, 'id="lobby" ', 'id="lobby" smooth="true" ')
     m, r = load(mp)
-    assert any("doors on smooth rooms are not supported yet" in e for e in r.errors)  # hall-door and entrance
+    assert sum("door must lie on a straight edge" in e for e in r.errors) == 2  # hall-door and entrance
+    lobby_end = 'desc="Lobby with ticket counter." />'
+    straight = 'desc="Lobby with ticket counter."><edge i="1" smooth="false"/><edge i="3" smooth="false"/></room>'
+    edit(mp, lobby_end, straight)
+    m, r = load(mp)
+    assert r.errors == []  # doors on straight edges of a smooth room
+    lobby = next(rm for rm in m.rooms if rm.id == "lobby")
+    assert (31.0, 8.0) in {s[2] for s in wall_segments(m) if s[0] is lobby}  # the entrance cuts the straight wall
+    edit(mp, straight, lobby_end)
     edit(mp, '<door id="hall-door" kind="door" from="21,8" to="21,10" />', "")
     edit(mp, '<door id="entrance" kind="opening" from="31,8" to="31,10" desc="Street entrance." />', "")
     m, r = load(mp)
@@ -252,7 +260,19 @@ def test_surface_errors(tmp_path):
     edit(mp.parent / "library.xml", 'surface="plaster"', 'surface="nope"')
     _, r = load(mp)
     msg = "\n".join(r.errors)
-    assert "needs a 1d material" in msg and "'edges'" in msg and "surface 'nope'" in msg
+    assert "'edges'" in msg and "surface material 'nope'" in msg and "carpet" not in msg  # any material fits
+
+
+def test_any_material_anywhere(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, 'id="lobby" floor="tiles" wall="brick"', 'id="lobby" floor="brick" wall="carpet" surface="tiles"')
+    edit(mp, '<line material="curtain"', '<line material="carpet"')
+    m, r = load(mp)
+    assert r.errors == []
+    text = render_svg(m, lambda p: p.name)
+    for pid in ("p-brick", "m-carpet", "m-tiles"):  # a 1d image tiled in 2D, 2d images as strips
+        assert f'<pattern id="{pid}' in text and f"url(#{pid}" in text
+    assert '<pattern id="p-rock"' not in text  # unused patterns are left out
 
 
 def test_render_png_size():
@@ -407,3 +427,96 @@ def test_merged_rooms_wall_only_the_union(tmp_path):
     assert 'mask="url(#rblend-' in text and 'clip-path="url(#under-' in text
     edit(mp, 'merge="g" blend', "blend")
     assert any("needs merge" in e for e in load(mp)[1].errors)
+
+
+def test_line_fade_masks_end_caps(tmp_path):
+    p = copy_example(tmp_path)
+    p.write_text(
+        p.read_text().replace(
+            '<line material="stairs" points="11,5.5', '<line fade="true" material="stairs" points="11,5.5'
+        )
+    )
+    m, r = load(p)
+    assert not r.errors and 'mask="url(#fade-' in render_svg(m, lambda q: q.name)
+
+
+def test_line_fade_with_tapered_points(tmp_path):
+    p = copy_example(tmp_path)
+    p.write_text(
+        p.read_text().replace(
+            '<line material="stairs" points="11,5.5 11,15.5"',
+            '<line fade="true" material="stairs" points="11,5.5,1 11,10,0.6 11,15.5,1"',
+        )
+    )
+    m, r = load(p)
+    assert not r.errors and 'mask="url(#fade-' in render_svg(m, lambda q: q.name)
+
+
+def test_smooth_per_edge():
+    pts = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
+
+    def catmull_rom(pts, n=8):  # the pre-edge formula
+        at = lambda i: pts[i % len(pts)]
+        out = []
+        for i in range(len(pts)):
+            p0, p1, p2, p3 = at(i - 1), at(i), at(i + 1), at(i + 2)
+            for k in range(n):
+                t = k / n
+                out.append(
+                    tuple(
+                        0.5
+                        * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t**3)
+                        for a, b, c, d in zip(p0, p1, p2, p3)
+                    )
+                )
+        return out
+
+    assert all(math.dist(a, b) < 1e-9 for a, b in zip(smooth(pts, True), catmull_rom(pts), strict=True))
+    out = smooth(pts, True, curved=[True, False, True, True])
+    assert len(out) == 25  # 8 + 1 + 8 + 8
+    assert out[8] == (4.0, 0.0) and out[9] == (4.0, 3.0)  # edge 1 is one exact segment
+
+
+def test_edge_overrides(tmp_path):
+    mp = copy_example(tmp_path)
+    lobby_end = 'desc="Lobby with ticket counter." />'
+    edit(mp, lobby_end, 'desc="Lobby with ticket counter."><edge i="0" wall="rock"/><edge i="2" wall=""/></room>')
+    m, r = load(mp)
+    assert r.errors == []
+    lobby = next(rm for rm in m.rooms if rm.id == "lobby")
+    segs = [s for s in wall_segments(m) if s[0] is lobby]
+    assert {s[-1] for s in segs} == {0, 1, 3}  # edge 2 has no wall
+    assert "url(#m-rock" in render_svg(m, lambda p: p.name)
+    # a smooth room: edge_of maps the curve back to the room's edges
+    edit(mp, 'id="lobby" ', 'id="lobby" smooth="true" ')
+    m, _ = load(mp)
+    lobby = next(rm for rm in m.rooms if rm.id == "lobby")
+    assert edge_of(lobby) == [i for i in range(4) for _ in range(8)] and len(shape(lobby)) == 32
+    edit(mp, 'id="lobby" smooth="true" ', 'id="lobby" ')
+    # line segments take their own material
+    line = '<line material="curtain" points="5,2.8 17,2.8" flip="true"'
+    edit(mp, line, line.replace("5,2.8 17,2.8", "5,2.8 11,2.8 17,2.8"))
+    edit(
+        mp,
+        'desc="Curtain in front of the screen, front faces the audience." />',
+        'desc="Curtain."><edge i="1" material="rock"/></line>',
+    )
+    m, r = load(mp)
+    assert r.errors == [] and "url(#m-rock-f)" in render_svg(m, lambda p: p.name)
+    # a segment's own side strips: stairs with aisle lights, a platform without
+    before = render_svg(m, lambda p: p.name).count("url(#m-aislelight")
+    edit(mp, '<edge i="1" material="rock"/>', '<edge i="1" material="rock" surface="aislelight"/>')
+    m, r = load(mp)
+    assert r.errors == [] and render_svg(m, lambda p: p.name).count("url(#m-aislelight") == before + 2  # 2 sides
+    # check errors
+    edit(
+        mp,
+        '<edge i="1" material="rock" surface="aislelight"/>',
+        '<edge i="2" material="rock"/><edge i="0" wall="rock"/>',
+    )
+    errs = load(mp)[1].errors
+    assert any("'i' must be an edge number 0..1" in e for e in errs)
+    assert any("not allowed on an <edge> of a <line>" in e for e in errs)
+    edit(mp, '<edge i="2" material="rock"/><edge i="0" wall="rock"/>', '<edge i="0"/><edge i="0" material="tiles"/>')
+    errs = load(mp)[1].errors
+    assert any("duplicate <edge" in e for e in errs)

@@ -14,7 +14,7 @@ import shapely
 from PIL import Image
 
 from . import geometry
-from .model import Area, Hole, Label, Line, Map, Obj, room_surface
+from .model import Area, Hole, Label, Line, Map, Obj, curved, edge_line_surface, edge_material, edge_surface, edge_wall
 
 EPS = 1e-6
 DOOR_THICKNESS = 0.2
@@ -45,43 +45,58 @@ def signed_area(pts) -> float:
     return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1])) / 2
 
 
-def smooth(pts, closed, n=8):
-    """A uniform Catmull-Rom curve through pts, n points per edge; vertex i lands at index i*n. Interpolates every
-    coordinate of each point tuple. Open ends repeat their end point."""
-    # shortcut: uniform (not centripetal) parametrisation can overshoot on very uneven edges; upgrade if caves loop
+def _tangent(at, i):
+    """Catmull-Rom tangent at vertex i, from its neighbouring points (whatever their edges are). A per-vertex
+    corner mode would go here."""
+    return tuple((c - a) / 2 for a, c in zip(at(i - 1), at(i + 1)))
+
+
+def _smooth(pts, closed, n=8, curved=None):
+    """smooth(), plus the source edge of every output edge."""
     m = len(pts)
     if m < (3 if closed else 2):
-        return list(pts)
+        return list(pts), list(range(max(m - (not closed), 0)))
     at = (lambda i: pts[i % m]) if closed else (lambda i: pts[max(0, min(m - 1, i))])
-    out = []
+    out, src = [], []
     for i in range(m if closed else m - 1):
-        p0, p1, p2, p3 = at(i - 1), at(i), at(i + 1), at(i + 2)
+        if curved is not None and not curved[i]:  # a straight edge: one exact segment
+            out.append(tuple(pts[i]))
+            src.append(i)
+            continue
+        p1, p2, m1, m2 = at(i), at(i + 1), _tangent(at, i), _tangent(at, i + 1)
         for k in range(n):
             t = k / n
-            out.append(
-                tuple(
-                    0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t**3)
-                    for a, b, c, d in zip(p0, p1, p2, p3)
-                )
-            )
-    return out if closed else out + [tuple(pts[-1])]
+            h00, h10, h01, h11 = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, 3 * t**2 - 2 * t**3, t**3 - t**2
+            out.append(tuple(h00 * a + h10 * b + h01 * c + h11 * d for a, b, c, d in zip(p1, m1, p2, m2)))
+            src.append(i)
+    return (out, src) if closed else (out + [tuple(pts[-1])], src)
+
+
+def smooth(pts, closed, n=8, curved=None):
+    """A uniform Catmull-Rom curve through pts, n points per curved edge; `curved` (per edge, None = all) leaves
+    the other edges straight (one segment each). Interpolates every coordinate of each point tuple. Open ends
+    repeat their end point."""
+    # shortcut: uniform (not centripetal) parametrisation can overshoot on very uneven edges; upgrade if caves loop
+    return _smooth(pts, closed, n, curved)[0]
 
 
 def shape(el, n=8):
-    """The points a room, area or line is drawn along: its vertices, or the curve through them when smooth."""
-    return smooth(el.points, not isinstance(el, Line), n) if el.smooth else el.points
+    """The points a room, area or line is drawn along: its vertices, with the curve through them on curved edges."""
+    c = curved(el)
+    return smooth(el.points, not isinstance(el, Line), n, c) if any(c) else el.points
+
+
+def edge_of(el, n=8) -> list[int]:
+    """For every edge of shape(el), the element's edge (point i -> i+1) it belongs to."""
+    c = curved(el)
+    if any(c):
+        return _smooth(el.points, not isinstance(el, Line), n, c)[1]
+    return list(range(len(el.points) - isinstance(el, Line)))
 
 
 def floor_d(r) -> str:
     """Path data of a room's floor: its outline, then its holes (draw with the evenodd rule)."""
     return " ".join(f"M{_pts(shape(x))}Z" for x in [r, *(ho for ho in r.holes if len(ho.points) >= 3)])
-
-
-def shape_edges(el, n=8):
-    """`el.edges` re-indexed onto shape(el): a smooth edge i becomes curve edges i*n .. i*n+n-1."""
-    if not el.smooth or el.edges is None:
-        return el.edges
-    return {i * n + k for i in el.edges for k in range(n)}
 
 
 def _cut(p, q, doors):
@@ -135,7 +150,7 @@ def mitres(pts, closed):
 
 def walled(m: Map):
     """Rooms, then the holes that have a wall (pillars): everything that gets walls."""
-    return m.rooms + [h for r in m.rooms for h in r.holes if h.wall != ""]
+    return m.rooms + [h for r in m.rooms for h in r.holes if any(edge_wall(h, i) != "" for i in range(len(h.points)))]
 
 
 def merge_groups(m: Map) -> dict[str, list]:
@@ -162,8 +177,8 @@ def _union_rings(floors):
 
 
 def wall_rings(m: Map):
-    """(pts, srcs, flips) per closed wall ring: srcs[j] = (element, edge index in shape(element)) that ring edge j
-    belongs to, or None where there is no wall (an abyss in a merged room); flips[j] as in wall_segments.
+    """(pts, srcs, flips) per closed wall ring: srcs[j] = (element, its edge i: point i -> i+1) that ring edge j
+    belongs to, or None where there is no wall (an abyss, an edge with wall=""); flips[j] as in wall_segments.
     A merge group is one set of rings: the outline of the union of its floors."""
     for members in merge_groups(m).values():
         holes = [[h for h in rm.holes if len(h.points) >= 3] for rm in members]
@@ -174,7 +189,9 @@ def wall_rings(m: Map):
         for pts, tags in _union_rings(floors):
             # every ring has the floor on the same side (see geometry.rings): walls face it unless flipped
             els = [members[f] if k == 0 else holes[f][k - 1] for f, k, _ in tags]
-            srcs = [None if el.wall == "" else (el, i) for el, (_, _, i) in zip(els, tags)]
+            maps = {id(el): edge_of(el) for el in els}
+            srcs = [(el, maps[id(el)][i]) for el, (_, _, i) in zip(els, tags)]
+            srcs = [None if edge_wall(*src) == "" else src for src in srcs]
             yield pts, srcs, [el.flip == isinstance(el, Hole) for el in els]
     merged = {id(x) for r in m.rooms if r.merge for x in (r, *r.holes)}
     for el in walled(m):
@@ -183,26 +200,40 @@ def wall_rings(m: Map):
         pts = shape(el)
         if len(pts) >= 3:
             flipped = (signed_area(pts) > 0) != el.flip
-            yield pts, [(el, i) for i in range(len(pts))], [flipped] * len(pts)
+            yield pts, [None if edge_wall(el, e) == "" else (el, e) for e in edge_of(el)], [flipped] * len(pts)
 
 
 def ring_segments(m: Map, pts, srcs, flips):
     """wall_segments for one ring from wall_rings."""
-    mit = mitres(pts, True)
+    mit, n = mitres(pts, True), len(pts)
     for i, (p, q) in enumerate(zip(pts, pts[1:] + pts[:1])):
         if srcs[i] is None:
             continue
         parts, length = _cut(p, q, m.doors)
+        # next to an edge without a wall the end is square, like at a door
+        va, vb = srcs[i - 1] is not None, srcs[(i + 1) % n] is not None
         for t0, t1 in parts:
             a = (p[0] + (q[0] - p[0]) * t0 / length, p[1] + (q[1] - p[1]) * t0 / length)
             b = (p[0] + (q[0] - p[0]) * t1 / length, p[1] + (q[1] - p[1]) * t1 / length)
-            yield (srcs[i][0], a, b, t0 < EPS, t1 > length - EPS, flips[i], i, mit[i][1], mit[(i + 1) % len(pts)][0])
+            yield (
+                srcs[i][0],
+                a,
+                b,
+                va and t0 < EPS,
+                vb and t1 > length - EPS,
+                flips[i],
+                i,
+                mit[i][1],
+                mit[(i + 1) % n][0],
+                srcs[i][1],
+            )
 
 
 def wall_segments(m: Map):
-    """Yield (room, start, end, at_start_vertex, at_end_vertex, flipped, edge, k_start, k_end) for every wall piece
-    after door cuts. Edge i of its ring (see wall_rings) runs from point i to point i+1; k_start/k_end are the mitre
-    factors (see `mitres`), only meaningful at a real vertex (door cuts get square ends).
+    """Yield (room, start, end, at_start_vertex, at_end_vertex, flipped, edge, k_start, k_end, room_edge) for every
+    wall piece after door cuts. Edge i of its ring (see wall_rings) runs from point i to point i+1; k_start/k_end are
+    the mitre factors (see `mitres`), only meaningful at a real vertex (door cuts get square ends); room_edge is the
+    room's own edge (point i -> i+1 of room.points) the piece lies on.
 
     flipped=False means the image's top edge (its front) faces left of travel; walls are oriented so the
     front faces into the room (or out of it with room flip=true). `room` may be a Hole (a pillar), whose walls face
@@ -291,6 +322,21 @@ def _edge_surfaces(pts, edges, y0, y1, yref, fill, idx_attr, pieces=None):
     return out
 
 
+def _rims(m: Map, el, pts, fill, idx_attr, where=lambda e: True):
+    """Surface strips just outside a closed shape (an area's fringe, an abyss rim), on the edges where(edge) holds,
+    each edge with its own surface material; the image's top edge faces into the shape."""
+    groups = {}  # surface -> shape edges
+    for j, e in enumerate(edge_of(el)):
+        if where(e) and (sid := edge_surface(m, el, e)):
+            groups.setdefault(sid, set()).add(j)
+    inward, out = (1 if signed_area(pts) > 0 else -1), []
+    for sid, edges in groups.items():
+        smat = m.materials.get(sid)
+        if smat and smat.src:
+            out += _edge_surfaces(pts, edges, -inward * smat.thickness, 0, 0, fill(sid, inward > 0), idx_attr)
+    return out
+
+
 def _line_bands(m: Map, ln: Line, fill, idx_attr):
     """A line's band (mitred joints, square ends, the pattern running on through the joints), then its side
     surfaces: inside the band along its left (edge 0) and right (edge 1) side, the image's top edge facing in.
@@ -298,23 +344,28 @@ def _line_bands(m: Map, ln: Line, fill, idx_attr):
     along the mitre, so both outlines stay continuous."""
     mat = m.materials[ln.material]
     w = ln.width or mat.thickness
-    smat = m.materials.get(ln.surface) if ln.surface else None
-    st = smat.thickness if smat and smat.src else None
-    sides = [s for s in (0, 1) if st is not None and (ln.edges is None or s in ln.edges)]
-    strip = lambda s, w: (-w / 2, -w / 2 + st) if s == 0 else (w / 2 - st, w / 2)  # (y0, y1) of a side at width w
+    sides = [s for s in (0, 1) if ln.edges is None or s in ln.edges]
+    # (y0, y1) of side s of a band of width w, for a strip st thick
+    strip = lambda s, w, st: (-w / 2, -w / 2 + st) if s == 0 else (w / 2 - st, w / 2)
     if any(len(p) > 2 for p in ln.points):  # fill in the missing widths before smoothing, so they interpolate
         full = [(p[0], p[1], p[2] if len(p) > 2 else w) for p in ln.points]
-        pts = smooth(full, False) if ln.smooth else full
+        c = curved(ln)
+        pts = smooth(full, False, curved=c) if any(c) else full
         ws = [max(0.0, p[2]) for p in pts]  # the curve can overshoot below 0 between thin points
     else:
         pts = shape(ln)
         ws = [w] * len(pts)
+    src = edge_of(ln)
     mit = mitres(pts, False)
     out, sfx, run = [], [], 0.0
     # shortcut: each segment stretches the image by its wider end, so a taper shows a small seam at every joint;
     # upgrade to a mesh/per-slice stretch if seams show on strong tapers
     for i, (a, b) in enumerate(itertools.pairwise(pts)):
         ka, kb, wa, wb = mit[i][1], mit[i + 1][0], ws[i], ws[i + 1]
+        emat = m.materials.get(edge_material(ln, src[i])) or mat
+        sid = edge_line_surface(ln, src[i])  # this segment's side strips
+        smat = m.materials.get(sid) if sid else None
+        st = smat.thickness if smat and smat.src else None
         out.append(
             _band(
                 a,
@@ -323,15 +374,15 @@ def _line_bands(m: Map, ln: Line, fill, idx_attr):
                 wa / 2,
                 (-ka * wa / 2, ka * wa / 2),
                 (-kb * wb / 2, kb * wb / 2),
-                fill(ln.material, ln.flip),
+                fill(emat.id, ln.flip),
                 idx_attr,
                 run,
-                mat.thickness,
+                emat.thickness,
                 (-wb / 2, wb / 2),
             )
         )
-        for s in sides:
-            (y0, y1), yb = strip(s, wa), strip(s, wb)
+        for s in sides if st is not None else ():
+            (y0, y1), yb = strip(s, wa, st), strip(s, wb, st)
             sfx.append(
                 _band(
                     a,
@@ -340,20 +391,51 @@ def _line_bands(m: Map, ln: Line, fill, idx_attr):
                     y1,
                     (ka * y0, ka * y1),
                     (kb * yb[0], kb * yb[1]),
-                    fill(ln.surface, s == 0),
+                    fill(sid, s == 0),
                     idx_attr,
                     run,
                     yb=yb,
                 )
             )
         run += math.hypot(b[0] - a[0], b[1] - a[1])
-    return out + sfx
+    out += sfx
+    if ln.fade and len(pts) >= 2:  # mask: the centre line, shortened at both ends and blurred, so the caps fade out
+        wm = max(max(ws), 0.1)
+        trim = lambda p, q: (
+            (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+            if (t := min(wm, 0.45 * math.dist(p, q)) / max(math.dist(p, q), EPS))
+            else p
+        )
+        core = [trim(pts[0], pts[1]), *[p[:2] for p in pts[1:-1]], trim(pts[-1], pts[-2])]
+        mid, reg = f"fade-{ln.idx}", _region(pts, 2 * wm)
+        body = f'<polyline points="{_pts(core)}" fill="none" stroke="#fff" stroke-width="{_f(3 * wm)}" stroke-linejoin="round"/>'
+        out = [_blur_mask(mid, reg, wm * 2 / 3, body), f'<g mask="url(#{mid})">', *out, "</g>"]
+    return out
 
 
 def variant_for(o: Obj, n: int) -> int:
     if o.variant is not None:
         return o.variant
     return zlib.crc32(f"{o.cls}:{_f(o.x)}:{_f(o.y)}".encode()) % n if n else 0
+
+
+def _pattern(pid, mat, kind, href) -> str:
+    """A material's <pattern>: kind "plane" = 2D tiles of `size` cells (aspect kept), aligned to the map origin;
+    "strip"/"flip" = one row of tiles along x, centred on y=0 and `thickness` high, the image's top edge up/down."""
+    url, (iw, ih) = escape(href(mat.src)), _size(mat.src)
+    if kind == "plane":
+        s = mat.size or (tile_length(mat) if mat.tile == "1d" else 1.0)
+        return (
+            f'<pattern id="{escape(pid)}" patternUnits="userSpaceOnUse" width="{_f(s)}" height="{_f(s * ih / iw)}">'
+            f'<image href="{url}" width="{_f(s)}" height="{_f(s * ih / iw)}" preserveAspectRatio="none"/></pattern>'
+        )
+    tl, t = tile_length(mat), mat.thickness
+    flip = f' transform="translate(0,{_f(t)}) scale(1,-1)"' if kind == "flip" else ""
+    return (
+        f'<pattern id="{escape(pid)}" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" width="{_f(tl)}" '
+        f'height="{_f(t)}"><image href="{url}" width="{_f(tl)}" height="{_f(t)}" preserveAspectRatio="none"{flip}/>'
+        f"</pattern>"
+    )
 
 
 def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True) -> str:
@@ -365,46 +447,26 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_f(w)} {_f(h)}" '
         f'width="{int(w * m.ppc)}" height="{int(h * m.ppc)}">'
     )
-    out.append("<defs>")
-    for mat in m.materials.values():
-        if not mat.src:
-            continue
-        url = escape(href(mat.src))
-        pid = escape(f"m-{mat.id}")
-        iw, ih = _size(mat.src)
-        if mat.tile == "2d":
-            s = mat.size or 1.0
-            th = s * ih / iw
-            out.append(
-                f'<pattern id="{pid}" patternUnits="userSpaceOnUse" width="{_f(s)}" height="{_f(th)}">'
-                f'<image href="{url}" width="{_f(s)}" height="{_f(th)}" preserveAspectRatio="none"/></pattern>'
-            )
-        else:
-            tl, t = tile_length(mat), mat.thickness
-            img = f'<image href="{url}" width="{_f(tl)}" height="{_f(t)}" preserveAspectRatio="none"'
-            out.append(
-                f'<pattern id="{pid}" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
-                f'width="{_f(tl)}" height="{_f(t)}">{img}/></pattern>'
-            )
-            out.append(
-                f'<pattern id="{pid}-f" patternUnits="userSpaceOnUse" y="{_f(-t / 2)}" '
-                f'width="{_f(tl)}" height="{_f(t)}">{img} transform="translate(0,{_f(t)}) scale(1,-1)"/>'
-                f"</pattern>"
-            )
-    out.append("</defs>")
+    used = {}  # pattern id -> (material, kind): only patterns the map uses go into <defs>
+    defs_at = len(out)
 
-    def fill(mid, flipped=False):
+    def fill(mid, flipped=False, plane=False):
+        """Paint for a material: plane=True tiles it in 2D (floors, areas, background), else as a 1D strip along a
+        band (walls, lines, surfaces), its top edge flipped to the other side if `flipped`. Any material works
+        either way: its `tile` only says how its image was made."""
         mat = m.materials.get(mid) if mid else None
         if not mat or not mat.src:
             return None
-        return escape(f"url(#m-{mid}{'-f' if flipped else ''})")
+        pid = f"p-{mid}" if plane else f"m-{mid}{'-f' if flipped else ''}"
+        used[pid] = (mat, "plane" if plane else "flip" if flipped else "strip")
+        return escape(f"url(#{pid})")
 
     di = (lambda i: f' data-idx="{i}"') if editor else (lambda i: "")
 
     # background
     out.append(f'<rect width="{_f(w)}" height="{_f(h)}" fill="{escape(m.background_color)}"/>')
-    if fill(m.background_material):
-        out.append(f'<rect width="{_f(w)}" height="{_f(h)}" fill="{fill(m.background_material)}"/>')
+    if fill(m.background_material, plane=True):
+        out.append(f'<rect width="{_f(w)}" height="{_f(h)}" fill="{fill(m.background_material, plane=True)}"/>')
 
     # floors, then walls on top, then doors
     groups = merge_groups(m)
@@ -412,7 +474,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     for r in m.rooms:
         if len(r.points) >= 3:
             holes = [ho for ho in r.holes if len(ho.points) >= 3]
-            f = fill(r.floor) or "#c8c2b4"
+            f = fill(r.floor, plane=True) or "#c8c2b4"
             group = groups.get(r.merge, [r]) if r.merge else [r]
             k = group.index(r)
             under = max((x.blend for x in group[k + 1 :]), default=0)
@@ -443,17 +505,14 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 pts = shape(ho)
                 if editor:  # clickable even without a wall; objects drawn above still get their clicks first
                     out.append(f'<polygon{di(ho.idx)} points="{_pts(pts)}" fill="#000" fill-opacity="0"/>')
-                smat = m.materials.get(ho.surface) if ho.wall == "" and ho.surface else None
-                if smat and smat.src:  # an abyss rim: on the floor around the hole, the image's top edge facing in
-                    inward = 1 if signed_area(pts) > 0 else -1
-                    out += _edge_surfaces(
-                        pts, shape_edges(ho), -inward * smat.thickness, 0, 0, fill(ho.surface, inward > 0), di(ho.idx)
-                    )
+                # an abyss rim (edges without a wall): on the floor around the hole, the image's top edge facing in
+                out += _rims(m, ho, pts, fill, di(ho.idx), lambda e, ho=ho: edge_wall(ho, e) == "")
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
     rings = list(wall_rings(m))
     ring_segs = [list(ring_segments(m, *ring)) for ring in rings]
-    for r, a, b, va, vb, flipped, _, ka, kb in (seg for segs in ring_segs for seg in segs):
-        mat = m.materials.get(r.wall) if r.wall else None
+    for r, a, b, va, vb, flipped, _, ka, kb, e in (seg for segs in ring_segs for seg in segs):
+        wall = edge_wall(r, e)
+        mat = m.materials.get(wall) if wall else None
         if mat and mat.src:
             y0, y1 = -mat.thickness / 2, mat.thickness / 2
             out.append(
@@ -464,31 +523,35 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                     y1,
                     (ka * y0, ka * y1) if va else (0, 0),
                     (kb * y0, kb * y1) if vb else (0, 0),
-                    fill(r.wall, flipped),
+                    fill(wall, flipped),
                     di(r.idx),
                 )
             )
-        elif r.wall is None:
+        elif wall is None:
             out.append(
                 f'<line{di(r.idx)} x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" '
                 f'stroke="#222" stroke-width="0.15" stroke-linecap="square"/>'
             )
     for (pts, srcs, flips), segs in zip(rings, ring_segs):
         for r in {id(src[0]): src[0] for src in srcs if src}.values():  # each element with edges on this ring
-            wall, sid = m.materials.get(r.wall) if r.wall else None, room_surface(m, r)
-            smat = m.materials.get(sid) if sid else None
-            if not (wall and wall.src and smat and smat.src):
-                continue
             pieces = {}
             for sr, a, b, va, vb, _, i, *_ in segs:
                 if sr is r:
                     pieces.setdefault(i, []).append((a, b, va, vb))
-            own = shape_edges(r)
-            edges = {j for j, src in enumerate(srcs) if src and src[0] is r and (own is None or src[1] in own)}
             flipped = flips[next(j for j, src in enumerate(srcs) if src and src[0] is r)]
-            face = (1 if flipped else -1) * wall.thickness / 2  # the side the wall's front faces (local y)
-            back = face - (1 if flipped else -1) * smat.thickness  # the surface lies over the inner part of the core
-            out += _edge_surfaces(pts, edges, back, face, face, fill(sid, flipped), di(r.idx), pieces)
+            groups = {}  # (wall, surface) -> the ring edges of r that have them
+            for j, src in enumerate(srcs):
+                if src and src[0] is r:
+                    groups.setdefault((edge_wall(r, src[1]), edge_surface(m, r, src[1])), set()).add(j)
+            for (wid, sid), edges in groups.items():
+                wall, smat = m.materials.get(wid) if wid else None, m.materials.get(sid) if sid else None
+                if not (wall and wall.src and smat and smat.src):
+                    continue
+                face = (1 if flipped else -1) * wall.thickness / 2  # the side the wall's front faces (local y)
+                back = (
+                    face - (1 if flipped else -1) * smat.thickness
+                )  # the surface lies over the inner part of the core
+                out += _edge_surfaces(pts, edges, back, face, face, fill(sid, flipped), di(r.idx), pieces)
     for d in m.doors:
         if d.kind == "door":
             t = DOOR_THICKNESS
@@ -511,7 +574,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
         out.append(f'<g data-layer="{escape(lay.id)}">' if editor else "<g>")
         for it in lay.items:
             if isinstance(it, Area):
-                f, pts = fill(it.material), shape(it)
+                f, pts = fill(it.material, plane=True), shape(it)
                 if f and len(pts) >= 3:
                     if it.blend > 0:  # grow the polygon by blend, then fade it out across the edge with a blurred mask
                         mid, reg = f"blend-{it.idx}", _region(pts, 2 * it.blend)
@@ -522,18 +585,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                         )
                     else:
                         out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}"/>')
-                    smat = m.materials.get(it.surface) if it.surface else None
-                    if smat and smat.src:  # just outside the polygon, the image's top edge facing in
-                        inward = 1 if signed_area(pts) > 0 else -1
-                        out += _edge_surfaces(
-                            pts,
-                            shape_edges(it),
-                            -inward * smat.thickness,
-                            0,
-                            0,
-                            fill(it.surface, inward > 0),
-                            di(it.idx),
-                        )
+                    out += _rims(m, it, pts, fill, di(it.idx))  # just outside the polygon
             elif isinstance(it, Line):
                 mat = m.materials.get(it.material)
                 if mat and mat.src:
@@ -549,6 +601,9 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 )
         out.append("</g>")
 
+    out.insert(
+        defs_at, "<defs>" + "".join(_pattern(pid, mat, kind, href) for pid, (mat, kind) in used.items()) + "</defs>"
+    )
     if lighting and m.ambient < 1:
         from .lighting import lighting_svg  # late import: lighting imports render
 

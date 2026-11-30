@@ -39,9 +39,10 @@ project/
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
   <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
-    <background color="#1b1b1b"/>                                    <!-- or material="<2d material>" -->
+    <background color="#1b1b1b"/>                                    <!-- or material="<material>" -->
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
     <room id="cave" floor="stone" wall="rock" smooth="true" points="...">
+      <edge i="2" smooth="false" wall="brick"/>                      <!-- per-edge override: edge 2 straight, brick -->
       <hole points="4,4 5,4 5,5 4,5" desc="Pillar"/>                 <!-- cut out of the floor, walled like the room -->
       <hole wall="" surface="cliff" smooth="true" points="..."/>     <!-- wall="": an abyss, the background shows -->
     </room>
@@ -66,6 +67,9 @@ Library definitions:
 <material id="carpet" src="assets/carpet.png" tile="2d" size="2" desc="..."/>      <!-- size: cells per tile -->
 <material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" surface="plaster" desc="..."/>  <!-- 1d: walls, lines, surfaces -->
 <material id="plaster" src="assets/plaster.png" tile="1d" thickness="0.05" desc="..."/>
+<!-- Any material may be used anywhere. `tile` says how its image was made: 2d tiles both ways (floors, areas),
+     1d is a strip (walls, lines, surfaces). Used as a strip, a 2d image is squeezed to `thickness` (default 0.25)
+     and `size` long; used on a floor, a 1d image tiles at its own aspect. Pick by the look you want. -->
 <class id="chair" blocks_movement="true" blocks_sight="false" desc="What it is; which way its front faces at rot=0.">
   <sprite w="1" h="1">                                <!-- size in cells; centred on the anchor unless x/y given -->
     <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->
@@ -109,6 +113,7 @@ Library definitions:
   step or stretch of path). The texture runs on through bends, which are mitred. `width` overrides the material's
   thickness (the image is stretched across). `surface` puts a strip inside the band along its sides (railings, edge
   lights, verges); `edges="0"` = left side only, `"1"` = right side only (of travel). Draw stairs from bottom to top.
+- **`fade="true"`** on a `<line>` fades both end caps out softly (a trail that peters out, a stream into the ground).
 - **Tapered lines**: a line point may carry a third value, the band's width there: `points="2,3,1.5 6,3,0.6"` narrows
   from 1.5 to 0.6 (a path that narrows, a river mouth). Points without one use `width` (or the material's thickness).
   Side surfaces follow the tapered edges; on a smooth line the width tapers along the curve. Only `<line>` takes it.
@@ -118,7 +123,15 @@ Library definitions:
   verifies that the file and the id exist. The GUI follows links on double-click; exports ignore them.
 - **`smooth="true"`** (on `<room>`, `<area>`, `<line>`) draws a curve that passes through every vertex instead of
   straight edges: caves, ponds, winding paths. Add vertices where the curve should bend more tightly. `edges` still
-  counts the original edges. A smooth room can't have doors yet (`check` rejects them); leave a gap or use a plain room.
+  counts the original edges. Doors need a straight edge: in a smooth room, make that edge straight with `<edge>`.
+- **`<edge i="N">`** (child of `<room>`, `<hole>`, `<area>`, `<line>`) overrides edge N (point N → N+1, the last one
+  of a closed shape back to point 0; on a line, segment N). Write only what differs: `smooth="true|false"` (a curved
+  edge in a plain room is a bay window; a straight edge in a cave takes a door), `wall` (room/hole; `wall=""` = no
+  wall there, an open side), `surface` (room/hole/area; overrides `edges` for that edge, `""` = none), `material`
+  (line: this segment's material, e.g. stairs turning on a carpet platform) and `surface` (line: this segment's side
+  strips, `""` = none, e.g. no aisle lights on the platform), `desc`. Curved edges meet each other
+  smoothly; a curved edge next to a straight one keeps a corner. **When you insert or remove points, renumber the
+  `<edge i>` children and `edges=` so they stay on the same segments.**
 - **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
   all. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors
   and `blocks_sight` objects (their first sprite's rectangle) cast shadows; openings let light through; an object

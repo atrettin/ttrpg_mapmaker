@@ -1,6 +1,6 @@
 // Map Maker GUI. The XML file on disk is the truth: every edit mutates a parsed copy of it, PUTs the full
 // text (with the hash it was based on), and re-renders from the server. External edits arrive via polling.
-import { manipulators, manipulatorsFor, fmt, parsePts, fmtPts, smooth } from './manipulators.js';
+import { manipulators, manipulatorsFor, fmt, parsePts, fmtPts, smooth, smoothEdges, curvedOf } from './manipulators.js';
 
 const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -8,7 +8,7 @@ const BASE = 40; // screen px per cell at zoom 1
 
 const S = {
   mapPath: null, maps: [], docs: {}, info: null,  // mapPath: the open map, relative to the project folder
-  tool: 'select', sel: null,            // sel = {idx} in the map file
+  tool: 'select', sel: null,            // sel = {idx, edge}: element idx in the map file; edge i of it, if picked
   selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
   floorMat: null, wallMat: null, areaMat: null, lineMat: null,
@@ -82,13 +82,22 @@ async function editNow(path, mutate) {
     if (!r.ok) { status(r.body?.error || `save failed (${r.status})`, true); return refresh(); }
     S.undo.push({ path, before: d.text, after: r.body.text });
     S.redo = [];
-    if (res instanceof Element && path === S.mapPath) S.sel = { idx: idxOf(res) };
+    if (res instanceof Element && path === S.mapPath) S.sel = { idx: idxOf(res), edge: keepEdge.get(res) };
     setDoc(path, r.body.text, r.body.hash);
     await refresh();
   } finally { S.busy = false; }
 }
 const editEl = (path, loc, fn) => edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; });
-const editSel = fn => S.sel && editEl(S.mapPath, locator(elAt(S.sel.idx)), fn);
+const keepEdge = new WeakMap();  // element -> the edge to keep picked after an edit of it
+const editSel = fn => {
+  if (!S.sel) return;
+  const edge = S.sel.edge;
+  return editEl(S.mapPath, locator(elAt(S.sel.idx)), (el, doc) => {
+    const res = fn(el, doc) ?? el;
+    if (res === el && edge != null) keepEdge.set(el, edge);
+    return res;
+  });
+};
 
 function recordExternal(path, text, hash) {
   const old = S.docs[path];
@@ -98,7 +107,7 @@ function recordExternal(path, text, hash) {
     const loc = locator(allEls(old.dom)[S.sel.idx] || old.dom.documentElement);
     setDoc(path, text, hash);
     const el = find(S.docs[path].dom, loc);
-    S.sel = el ? { idx: idxOf(el) } : null;
+    S.sel = el ? { idx: idxOf(el), edge: S.sel.edge } : null;
   } else setDoc(path, text, hash);
 }
 
@@ -151,6 +160,7 @@ async function refresh() {
   ov.setAttribute('width', W * BASE);
   ov.setAttribute('height', H * BASE);
   if (S.sel && (!elAt(S.sel.idx) || isLocked(elAt(S.sel.idx)))) S.sel = null;
+  if (S.sel?.edge != null && !(S.sel.edge < edgeCount(elAt(S.sel.idx)))) S.sel.edge = undefined;
   if (!S.info.classes[S.selClass]) S.selClass = null;
   if (!S.info.classes[S.stampClass]) S.stampClass = null;
   renderPanels();
@@ -270,6 +280,13 @@ function drawOverlay(preview) {
     const tmp = el.cloneNode(true);  // preview geometry = element with the dragged attributes applied
     if (preview) setAttrs(tmp, preview);
     drawGeometry(ov, tmp, outline);
+    if (SHAPES.includes(el.tagName)) {  // each edge: a wide invisible stroke to pick it, the picked one highlighted
+      edgePaths(tmp).forEach((pts, i) => {
+        const p = fmtPts(pts.map(q => q.slice(0, 2)));
+        if (i === S.sel.edge) svgEl('polyline', { points: p, fill: 'none', stroke: '#fc6', 'stroke-width': px(5) }, ov);
+        svgEl('polyline', { points: p, fill: 'none', stroke: 'transparent', 'stroke-width': px(12), 'data-edge': i }, ov);
+      });
+    }
     const ctx = manipCtx(tmp, false);
     for (const name of manipulatorsFor(el, S.info)) {
       for (const h of manipulators[name].handles(tmp, ctx)) {
@@ -309,11 +326,23 @@ function objRadius(el) {
 // What a manipulator may need besides the element: Alt held, object radius, a line material's thickness.
 const manipCtx = (el, free) => ({ free, radius: objRadius(el), thickness: S.info.materials[el.getAttribute('material')]?.thickness });
 
+const SHAPES = ['room', 'hole', 'area', 'line'];
+const edgeCount = el => (SHAPES.includes(el?.tagName) ? parsePts(el.getAttribute('points')).length - (el.tagName === 'line' ? 1 : 0) : 0);
+// The drawn points of each edge (point i -> i+1) of a room, hole, area or line: a curve piece or a straight segment.
+function edgePaths(el) {
+  const closed = el.tagName !== 'line', { pts, src } = smoothEdges(parsePts(el.getAttribute('points')), closed, curvedOf(el));
+  const out = [];
+  src.forEach((i, j) => {
+    (out[i] ||= [pts[j]]).push(pts[(j + 1) % pts.length]);
+  });
+  return out;
+}
+
 function drawGeometry(ov, el, style) {
   const t = el.tagName;
   if (el.hasAttribute('points')) {
     const pts = parsePts(el.getAttribute('points'));
-    const curve = el.getAttribute('smooth') === 'true' ? smooth(pts, t !== 'line') : pts;
+    const curve = smooth(pts, t !== 'line', curvedOf(el));
     svgEl(t === 'line' ? 'polyline' : 'polygon', { points: fmtPts(curve.map(p => p.slice(0, 2))), ...style }, ov);
   } else if (t === 'door') {
     const [[ax, ay]] = parsePts(el.getAttribute('from')), [[bx, by]] = parsePts(el.getAttribute('to'));
@@ -394,7 +423,7 @@ function renderPanels() {
   $('#bg-color').value = /^#[0-9a-f]{6}$/i.test(bg?.getAttribute('color') || '') ? bg.getAttribute('color') : '#000000';
   const bgSel = $('#bg-material');
   bgSel.replaceChildren(new Option('no texture', ''));
-  for (const [id, m] of Object.entries(S.info.materials)) if (m.tile === '2d') bgSel.add(new Option(id, id));
+  for (const [id, m] of Object.entries(S.info.materials)) bgSel.add(new Option(id, id));
   bgSel.value = bg?.getAttribute('material') || '';
 
   // materials
@@ -409,20 +438,18 @@ function renderPanels() {
     const b = (text, title, fn) => {
       const x = document.createElement('button'); x.textContent = text; x.title = title; x.onclick = fn; li.appendChild(x);
     };
-    if (m.tile === '2d') {
-      if (S.floorMat === id) li.classList.add('active');
-      b('Floor', 'Use as floor for new rooms and the selected room', () => pickMaterial('floor', id));
-      b('Area', 'Draw an area with this material', () => { S.areaMat = id; setTool('area'); });
-    } else {
-      if (S.wallMat === id) li.classList.add('active');
-      b('Wall', 'Use as wall for new rooms and the selected room', () => pickMaterial('wall', id));
-      b('Line', 'Draw a line with this material', () => { S.lineMat = id; setTool('line'); });
-      b('Surface', 'Use as surface of the selected room (inner wall face), area (edge strip) or line (its sides)', () => {
-        const el = S.sel && elAt(S.sel.idx);
-        if (['room', 'hole', 'area', 'line'].includes(el?.tagName)) editSel(e => setAttrs(e, { surface: id }));
-        else status('Select a room, hole, area or line first.', true);
-      });
-    }
+    // any material works for anything; `tile` only says how its image was made (2d: tiles both ways, 1d: a strip)
+    if (S.floorMat === id || S.wallMat === id) li.classList.add('active');
+    b('Floor', 'Use as floor for new rooms and the selected room', () => pickMaterial('floor', id));
+    b('Wall', 'Use as wall for new rooms and the selected room (or edge)', () => pickMaterial('wall', id));
+    b('Area', 'Draw an area with this material', () => { S.areaMat = id; setTool('area'); });
+    b('Line', 'Draw a line with this material', () => { S.lineMat = id; setTool('line'); });
+    b('Surface', 'Use as surface of the selected room (inner wall face), area (edge strip), line (its sides) or edge', () => {
+      const el = S.sel && elAt(S.sel.idx);
+      if (!SHAPES.includes(el?.tagName)) return status('Select a room, hole, area or line first.', true);
+      if (S.sel.edge != null) editEdge(S.sel.edge, { surface: id });
+      else editSel(e => setAttrs(e, { surface: id }));
+    });
     mats.appendChild(li);
   }
   $('#cur-floor').textContent = S.floorMat || '–';
@@ -462,7 +489,8 @@ function renderPanels() {
 function pickMaterial(kind, id) {
   if (kind === 'floor') S.floorMat = id; else S.wallMat = id;
   const el = S.sel && elAt(S.sel.idx);
-  if (el?.tagName === 'room') editSel(r => setAttrs(r, { [kind]: id }));
+  if (el?.tagName === 'room' && kind === 'wall' && S.sel.edge != null) editEdge(S.sel.edge, { wall: id });
+  else if (el?.tagName === 'room') editSel(r => setAttrs(r, { [kind]: id }));
   else renderPanels();
 }
 
@@ -487,6 +515,7 @@ function renderInspector() {
   const el = S.sel && elAt(S.sel.idx);
   if (!el && S.selClass) return renderClass(box, S.selClass);
   if (!el) { box.innerHTML = '<p class="hint">Nothing selected. Click an element with the Select tool, or a class.</p>'; return; }
+  if (S.sel.edge != null) return renderEdge(box, el, S.sel.edge);
   const h = document.createElement('h3');
   h.textContent = `<${el.tagName}>`;
   box.appendChild(h);
@@ -513,9 +542,19 @@ function renderInspector() {
     const b = button(box, `Go to ${el.getAttribute('link')} →`, () => followLink(el));
     b.title = 'Open the linked map (or double-click the element)';
   }
+  if (SHAPES.includes(el.tagName)) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = 'Click an edge (or the middle handle of one) to edit just that edge.';
+    box.appendChild(p);
+  }
   if (['room', 'line', 'obj'].includes(el.tagName)) button(box, 'Flip side (F)', flipSelected);
   if (['room', 'hole', 'area', 'line'].includes(el.tagName)) {
     button(box, 'Smooth (C)', smoothSelected).classList.toggle('active', el.getAttribute('smooth') === 'true');
+  }
+  if (el.tagName === 'line') {
+    button(box, 'Fade ends', () => editSel(e => setAttrs(e, { fade: e.getAttribute('fade') === 'true' ? null : 'true' })))
+      .classList.toggle('active', el.getAttribute('fade') === 'true');
   }
   if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
@@ -531,6 +570,118 @@ function renderInspector() {
     }
     if (k) button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
     else sub(box, `Unknown class "${id}"`);
+  }
+}
+
+// ---------- edges ----------
+// What an <edge> may override, per element (as model.EDGE_ATTRS); `none` = the attribute can be "" (none).
+const EDGE_MATS = {
+  room: [['wall', true], ['surface', true]], hole: [['wall', true], ['surface', true]],
+  area: [['surface', true]], line: [['material', false], ['surface', true]],
+};
+const edgeChildren = el => [...el.children].filter(e => e.tagName === 'edge');
+function edgeChild(el, i, create) {
+  const kids = edgeChildren(el);
+  let e = kids.find(k => +k.getAttribute('i') === i);
+  if (!e && create) {
+    e = el.ownerDocument.createElement('edge');
+    e.setAttribute('i', String(i));
+    el.insertBefore(e, kids.find(k => +k.getAttribute('i') > i) || el.querySelector(':scope > hole'));
+  }
+  return e;
+}
+// Set attributes of edge i (null removes one, "" sets it empty); an <edge> left with only its i is dropped.
+const editEdge = (i, attrs) => editSel(el => {
+  const e = edgeChild(el, i, true);
+  for (const [k, v] of Object.entries(attrs)) v === null ? e.removeAttribute(k) : e.setAttribute(k, v);
+  if (e.attributes.length === 1) e.remove();
+});
+function toggleEdgeSmooth(el, i) {
+  const now = curvedOf(el)[i], own = el.getAttribute('smooth') === 'true';
+  editEdge(i, { smooth: !now === own ? null : String(!now) });
+}
+
+function renderEdge(box, el, i) {
+  const n = parsePts(el.getAttribute('points')).length, id = el.getAttribute('id');
+  sub(box, `<${el.tagName}${id ? ` id="${id}"` : ''}> · edge ${i}`);
+  const p = document.createElement('p');
+  p.className = 'hint';
+  p.textContent = `From point ${i} to point ${(i + 1) % n}. Settings here override the ${el.tagName}'s for this edge only.`;
+  box.appendChild(p);
+  button(box, `← Back to <${el.tagName}>`, () => { S.sel.edge = undefined; renderInspector(); drawOverlay(); });
+  const e = edgeChild(el, i, false);
+  button(box, 'Smooth (C)', () => toggleEdgeSmooth(el, i)).classList.toggle('active', curvedOf(el)[i]);
+  for (const [a, none] of EDGE_MATS[el.tagName]) {
+    const l = document.createElement('label');
+    l.innerHTML = '<span></span>';
+    l.firstChild.textContent = a;
+    const sel = document.createElement('select');
+    const own = el.getAttribute(a);
+    sel.add(new Option(`inherit (${own === null ? 'default' : own || 'none'})`, '\u0000inherit'));
+    if (none) sel.add(new Option('none', ''));
+    for (const mid of Object.keys(S.info.materials)) sel.add(new Option(mid, mid));
+    sel.value = e?.hasAttribute(a) ? e.getAttribute(a) : '\u0000inherit';
+    sel.onchange = () => editEdge(i, { [a]: sel.value === '\u0000inherit' ? null : sel.value });
+    l.appendChild(sel);
+    box.appendChild(l);
+  }
+  field(box, 'desc (optional)', e?.getAttribute('desc'), v => editEdge(i, { desc: v || null }), true);
+  if (e) button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); }));
+  button(box, 'Delete edge (Del)', deleteEdge).className = 'danger';
+}
+
+// Remove the selected edge's segment. A line loses an end segment, or splits in two at a middle one; a closed
+// shape collapses the edge, its two vertices merging at the midpoint.
+function deleteEdge() {
+  const i = S.sel.edge, el = elAt(S.sel.idx), n = parsePts(el.getAttribute('points')).length;
+  const line = el.tagName === 'line';
+  if (n <= (line ? 2 : 3)) return status(`A ${el.tagName} needs at least ${line ? 2 : 3} points; delete the whole ${el.tagName} instead.`, true);
+  S.sel.edge = undefined;
+  editSel(x => {
+    const pts = parsePts(x.getAttribute('points'));
+    if (line && i > 0 && i < n - 2) {  // a middle segment: the part after it becomes a new line
+      const rest = x.cloneNode(true);
+      for (const a of ['id', 'link']) rest.removeAttribute(a);
+      for (const e of edgeChildren(rest)) {
+        const j = +e.getAttribute('i') - (i + 1);
+        if (j < 0) e.remove(); else e.setAttribute('i', String(j));
+      }
+      rest.setAttribute('points', fmtPts(pts.slice(i + 1)));
+      for (const e of edgeChildren(x)) if (+e.getAttribute('i') >= i) e.remove();
+      x.setAttribute('points', fmtPts(pts.slice(0, i + 1)));
+      x.after(rest);
+      return;
+    }
+    if (line) {  // an end segment: drop the end point
+      const v = i === 0 ? 0 : n - 1;
+      renumberEdges(x, 'remove', v);
+      pts.splice(v, 1);
+    } else {  // merge points i and i+1 at the midpoint, at whichever index keeps the other edges' numbers
+      const j = (i + 1) % n, mid = pts[i].map((c, k) => (c + pts[j][k]) / 2);
+      renumberEdges(x, 'remove', i);
+      if (j === 0) { pts[0] = mid; pts.pop(); } else { pts[i] = mid; pts.splice(j, 1); }
+    }
+    x.setAttribute('points', fmtPts(pts));
+  });
+}
+
+// Keep <edge i> children and edges= on the same segments when a vertex is inserted or removed. Call before the
+// new points are set. op 'insert': a vertex goes into edge i (both halves keep its settings); 'remove': vertex i
+// goes (its two edges merge and keep the first one's settings).
+function renumberEdges(el, op, i) {
+  const closed = el.tagName !== 'line', last = parsePts(el.getAttribute('points')).length - 1;
+  const drop = closed ? i : i === 0 ? 0 : i === last ? i - 1 : i;
+  const f = op === 'insert' ? j => (j < i ? [j] : j === i ? [j, j + 1] : [j + 1])
+    : j => (j === drop ? [] : j > drop ? [j - 1] : [j]);
+  for (const e of edgeChildren(el).reverse()) {
+    const [a, b] = f(+e.getAttribute('i'));
+    if (a === undefined) { e.remove(); continue; }
+    e.setAttribute('i', String(a));
+    if (b !== undefined) { const c = e.cloneNode(true); c.setAttribute('i', String(b)); e.after(c); }
+  }
+  if (closed && el.getAttribute('edges')) {  // on a line, edges= means its sides
+    const js = el.getAttribute('edges').split(/[\s,]+/).filter(Boolean).flatMap(j => f(+j));
+    el.setAttribute('edges', [...new Set(js)].sort((a, b) => a - b).join(','));
   }
 }
 
@@ -780,17 +931,17 @@ function setMoved(el, attrs) {
 
 function placeDoor(p) {
   let best = null;
-  for (const room of mapDoc().querySelectorAll('base > room:not([smooth="true"])')) {  // no doors on smooth rooms yet
-    const pts = parsePts(room.getAttribute('points'));
+  for (const room of mapDoc().querySelectorAll('base > room')) {
+    const pts = parsePts(room.getAttribute('points')), curved = curvedOf(room);
     pts.forEach((a, i) => {
       const b = pts[(i + 1) % pts.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (!len) return;
+      if (!len || curved[i]) return;  // doors only on straight edges
       const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
       const t = (p.x - a[0]) * ux + (p.y - a[1]) * uy, dist = Math.abs((p.x - a[0]) * uy - (p.y - a[1]) * ux);
       if (t >= 0 && t <= len && dist < 0.6 && (!best || dist < best.dist)) best = { a, ux, uy, len, t, dist };
     });
   }
-  if (!best) return status('Click closer to a wall to place a door.', true);
+  if (!best) return status('Click closer to a straight wall to place a door (curved edges can\'t have one).', true);
   const half = Math.min(0.5, best.len / 2);
   const c = Math.min(Math.max(Math.round(best.t - 0.5) + 0.5, half), best.len - half);
   const at = t => [best.a[0] + best.ux * t, best.a[1] + best.uy * t];
@@ -798,6 +949,8 @@ function placeDoor(p) {
 }
 
 function smoothSelected() {
+  const el = S.sel && elAt(S.sel.idx);
+  if (el && S.sel.edge != null) return toggleEdgeSmooth(el, S.sel.edge);
   editSel(e => setAttrs(e, { smooth: e.getAttribute('smooth') === 'true' ? null : 'true' }));
 }
 
@@ -821,10 +974,18 @@ vp.addEventListener('pointerdown', e => {
     const [name, id] = handle.dataset.handle.split(':');
     if (e.detail === 2 && manipulators[name].remove) {  // double-click removes a vertex
       const attrs = manipulators[name].remove(elAt(S.sel.idx), id);
-      if (attrs) editSel(el => setAttrs(el, attrs));
+      if (attrs) editSel(el => { renumberEdges(el, 'remove', +id.slice(1)); setAttrs(el, attrs); });
       return;
     }
     S.drag = { kind: 'handle', name, id, start: p, moved: false };
+    return;
+  }
+  const edge = e.target.closest?.('[data-edge]');
+  if (edge && S.tool === 'select') {  // pick one edge of the selected shape; dragging still moves the shape
+    S.sel.edge = +edge.dataset.edge;
+    renderInspector();
+    drawOverlay();
+    S.drag = { kind: 'handle', name: 'move', id: 'body', start: p, moved: false };
     return;
   }
   if (S.tool === 'select') {
@@ -906,7 +1067,13 @@ vp.addEventListener('pointerup', () => {
       finishDrawing();
     }
   } else if (d.kind === 'handle') {
-    if (d.moved && d.attrs) editSel(el => (d.name === 'move' ? setMoved : setAttrs)(el, d.attrs));
+    const mid = d.name === 'vertices' && d.id[0] === 'm';  // a midpoint handle: inserts a vertex into edge i
+    if (d.moved && d.attrs) {
+      editSel(el => {
+        if (mid) renumberEdges(el, 'insert', +d.id.slice(1));
+        (d.name === 'move' ? setMoved : setAttrs)(el, d.attrs);
+      });
+    } else if (mid) { S.sel.edge = +d.id.slice(1); renderInspector(); drawOverlay(); }  // a click on it picks the edge
     else drawOverlay();
   }
 });
@@ -948,7 +1115,11 @@ document.addEventListener('keydown', e => {
     });
   }
   if (mod) return;
-  if (k === 'escape') { S.draw = null; S.sel = S.selClass = null; renderInspector(); return drawOverlay(); }
+  if (k === 'escape') {  // back from an edge to its element, else deselect
+    if (S.sel?.edge != null && !S.draw) S.sel.edge = undefined; else { S.draw = null; S.sel = S.selClass = null; }
+    renderInspector();
+    return drawOverlay();
+  }
   if (k === 'enter') return finishDrawing();
   const tools = { v: 'select', w: 'room', h: 'hole', d: 'door', a: 'area', l: 'line', s: 'stamp' };
   if (tools[k]) return setTool(tools[k]);
@@ -966,6 +1137,7 @@ document.addEventListener('keydown', e => {
     return drawOverlay();
   }
   if (k === 'c' && ['room', 'hole', 'area', 'line'].includes(el?.tagName)) return smoothSelected();
+  if ((k === 'delete' || k === 'backspace') && el && S.sel.edge != null) { e.preventDefault(); return deleteEdge(); }
   if ((k === 'delete' || k === 'backspace') && el && el !== el.ownerDocument.documentElement) {
     e.preventDefault();
     return editSel(x => { x.remove(); S.sel = null; return true; });

@@ -42,10 +42,10 @@ ul { list-style: none; margin: 0; padding: 0; }
 #layers li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #layers li button { padding: 0 4px; font-size: 11px; }
 #layers li button.off { opacity: .35; }
-.assets li { display: flex; align-items: center; gap: 6px; padding: 3px; border-radius: 4px; }
+.assets li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 3px; border-radius: 4px; }
 .assets li.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .assets img { width: 32px; height: 32px; object-fit: contain; background: repeating-conic-gradient(#8884 0 25%, transparent 0 50%) 0 0/8px 8px; border-radius: 3px; flex: none; }
-.assets .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.assets .name { flex: 1; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .assets button { padding: 0 5px; font-size: 11px; }
 #import input, #import select { width: 100%; margin: 2px 0; }
 #import .row select { width: 50%; }
@@ -61,7 +61,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 #viewport.tool-room, #viewport.tool-door, #viewport.tool-area, #viewport.tool-line, #viewport.tool-stamp { cursor: crosshair; }
 #inspector label { display: block; margin: 4px 0; }
 #inspector label span { display: block; color: var(--muted); font-size: 11px; }
-#inspector input, #inspector textarea { width: 100%; font: inherit; color: inherit; background: var(--bg);
+#inspector input, #inspector textarea, #inspector select { width: 100%; font: inherit; color: inherit; background: var(--bg);
   border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
 #inspector textarea { min-height: 3.5em; resize: vertical; }
 #inspector h3 { font-size: 12px; margin: 10px 0 2px; }
@@ -86,3 +86,4 @@ ul { list-style: none; margin: 0; padding: 0; }
   body { grid-template-columns: 1fr; grid-template-rows: auto 50vh auto auto auto;
     grid-template-areas: "top" "stage" "left" "right" "status"; }
 }
+#overlay [data-edge] { pointer-events: stroke; cursor: pointer; }

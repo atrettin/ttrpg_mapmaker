@@ -135,6 +135,26 @@ class Klass:
 
 
 @dataclass
+class Edge:
+    """Overrides for one edge (point i -> i+1) of a room, hole, area or line. None = inherit from the element."""
+
+    smooth: bool | None = None
+    wall: str | None = None  # room/hole; "" = no wall on this edge
+    surface: str | None = None  # room/hole/area: the edge strip; line: its side strips on this segment; "" = none
+    material: str | None = None  # line
+    desc: str = ""
+
+
+# attributes an <edge> may carry, per parent element
+EDGE_ATTRS = {
+    "room": {"wall", "surface"},
+    "hole": {"wall", "surface"},
+    "area": {"surface"},
+    "line": {"material", "surface"},
+}
+
+
+@dataclass
 class Room:
     idx: int
     id: str
@@ -149,6 +169,7 @@ class Room:
     holes: list[Hole] = field(default_factory=list)
     merge: str | None = None  # rooms sharing a merge group get walls only on the outline of their union
     blend: float = 0.0  # merged rooms: fade this floor into the group's earlier rooms over this many cells
+    edge_props: dict[int, Edge] = field(default_factory=dict)
 
 
 @dataclass
@@ -164,6 +185,7 @@ class Hole:
     edges: set[int] | None = None
     smooth: bool = False
     flip: bool = True  # walls face out of the hole, into the room
+    edge_props: dict[int, Edge] = field(default_factory=dict)
 
 
 @dataclass
@@ -184,6 +206,7 @@ class Area:
     edges: set[int] | None = None
     blend: float = 0.0  # width of the soft edge, in cells; 0 = hard edge
     smooth: bool = False
+    edge_props: dict[int, Edge] = field(default_factory=dict)
 
 
 @dataclass
@@ -196,6 +219,8 @@ class Line:
     surface: str | None = None  # 1d material along the band's sides, inside the band
     edges: set[int] | None = None  # 0 = left side, 1 = right side (of travel); None = both
     smooth: bool = False
+    fade: bool = False  # the two end caps fade out softly instead of ending square
+    edge_props: dict[int, Edge] = field(default_factory=dict)
 
 
 @dataclass
@@ -492,8 +517,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
     _resolve_classes(m, r)
     for mt in m.materials.values():
         sm = m.materials.get(mt.surface) if mt.surface else None
-        if mt.surface and (not sm or sm.tile != "1d"):
-            r.errors.append(f"material '{mt.id}': surface '{mt.surface}' must be a known 1d material")
+        if mt.surface and not sm:
+            r.errors.append(f"material '{mt.id}': unknown surface material '{mt.surface}'")
 
     ids = {}
     link_ids = {}  # target map path -> set of its element ids (None if unreadable)
@@ -527,7 +552,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
         elif tid and tid not in link_ids[p]:
             ctx.err(el, f"no element with id '{tid}' in {file}")
 
-    def need_mat(el, attr, tile, optional=False):
+    def need_mat(el, attr, optional=False):
+        """A material reference. Any material fits any use: `tile` only says how its image was made."""
         mid = el.get(attr)
         if mid is None:
             if not optional:
@@ -536,8 +562,6 @@ def load(path: str | Path) -> tuple[Map, Report]:
         mat = m.materials.get(mid)
         if not mat:
             ctx.err(el, f"unknown material '{mid}'")
-        elif mat.tile != tile:
-            ctx.err(el, f"material '{mid}' is {mat.tile}, but {attr} needs a {tile} material")
         return mid
 
     def edges(el, sides=False):
@@ -560,7 +584,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
         return out
 
     def surface(el):
-        return need_mat(el, "surface", "1d", True) if el.get("surface") else el.get("surface")
+        return need_mat(el, "surface", True) if el.get("surface") else el.get("surface")
 
     def blend(el):
         v = ctx.num(el, "blend", 0.0)
@@ -568,6 +592,41 @@ def load(path: str | Path) -> tuple[Map, Report]:
             ctx.err(el, f"'blend' must be a non-negative number, got {el.get('blend')!r}")
             return 0.0
         return v
+
+    def edge_children(el, others=()):
+        """The <edge i=...> children of a room, hole, area or line -> {i: Edge}. Children named in `others` are
+        left to the caller; anything else is warned about."""
+        out = {}
+        n = len(el.get("points", "").split()) - (el.tag == "line")
+        for e in el:
+            if not isinstance(e.tag, str) or e.tag in others:
+                continue
+            if e.tag != "edge":
+                ctx.warn(e, "unknown element, ignored")
+                continue
+            claim(e)
+            extra = set(e.attrib) - {"i", "smooth", "desc", "id"} - EDGE_ATTRS[el.tag]
+            if extra:
+                ctx.err(e, f"attribute(s) {sorted(extra)} not allowed on an <edge> of a <{el.tag}>")
+            try:
+                i = int(e.get("i", ""))
+            except ValueError:
+                ctx.err(e, f"'i' must be an edge number 0..{n - 1}, got {e.get('i')!r}")
+                continue
+            if not 0 <= i < n:
+                ctx.err(e, f"'i' must be an edge number 0..{n - 1} (edge i runs from point i to i+1), got {i}")
+                continue
+            if i in out:
+                ctx.err(e, f'duplicate <edge i="{i}">')
+            mats = {a: (need_mat(e, a) if e.get(a) else "") for a in EDGE_ATTRS[el.tag] if a in e.attrib}
+            out[i] = Edge(
+                ctx.bool(e, "smooth") if "smooth" in e.attrib else None,
+                mats.get("wall"),
+                mats.get("surface"),
+                mats.get("material") or None,  # a line edge always has a material
+                e.get("desc", ""),
+            )
+        return out
 
     door_els = []
     for el in root:
@@ -580,13 +639,13 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 claim(c)
                 if c.tag == "background":
                     m.background_color = c.get("color", "#000000")
-                    m.background_material = need_mat(c, "material", "2d", optional=True)
+                    m.background_material = need_mat(c, "material", optional=True)
                 elif c.tag == "room":
                     room = Room(
                         idx[c],
                         c.get("id", ""),
-                        need_mat(c, "floor", "2d", True),
-                        need_mat(c, "wall", "1d", True),
+                        need_mat(c, "floor", True),
+                        need_mat(c, "wall", True),
                         ctx.points(c, minimum=3),
                         ctx.bool(c, "flip"),
                         c.get("desc", ""),
@@ -599,24 +658,23 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     if room.blend and not room.merge:
                         ctx.err(c, "'blend' on a room needs merge= (it fades into the merged rooms beneath it)")
                     m.rooms.append(room)
+                    room.edge_props = edge_children(c, others=("hole",))
                     for h in c:
-                        if not isinstance(h.tag, str):
-                            continue
-                        if h.tag != "hole":
-                            ctx.warn(h, "unknown element, ignored")
+                        if not isinstance(h.tag, str) or h.tag != "hole":
                             continue
                         claim(h)
                         own_wall = h.get("wall") is not None
                         hole = Hole(
                             idx[h],
                             h.get("id", ""),
-                            (need_mat(h, "wall", "1d") if h.get("wall") else "") if own_wall else room.wall,
+                            (need_mat(h, "wall") if h.get("wall") else "") if own_wall else room.wall,
                             ctx.points(h, minimum=3),
                             h.get("desc", ""),
                             # an inherited wall keeps the room's surface override too
                             surface(h) if "surface" in h.attrib else None if own_wall else room.surface,
                             edges(h),
                             ctx.bool(h, "smooth"),
+                            edge_props=edge_children(h),
                         )
                         # shortcut: tests the raw room polygon, not its smooth curve; upgrade if curved caves misfire
                         if (
@@ -653,12 +711,13 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     lay.items.append(
                         Area(
                             idx[c],
-                            need_mat(c, "material", "2d") or "",
+                            need_mat(c, "material") or "",
                             ctx.points(c, minimum=3),
                             surface(c) or None,
                             edges(c),
                             blend(c),
                             ctx.bool(c, "smooth"),
+                            edge_children(c),
                         )
                     )
                 elif c.tag == "line":
@@ -669,13 +728,15 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     lay.items.append(
                         Line(
                             idx[c],
-                            need_mat(c, "material", "1d") or "",
+                            need_mat(c, "material") or "",
                             ctx.points(c, minimum=2, widths=True),
                             ctx.bool(c, "flip"),
                             width,
                             surface(c) or None,
                             edges(c, sides=True),
                             ctx.bool(c, "smooth"),
+                            ctx.bool(c, "fade"),
+                            edge_children(c),
                         )
                     )
                 elif c.tag == "obj":
@@ -716,13 +777,16 @@ def load(path: str | Path) -> tuple[Map, Report]:
         else:
             ctx.warn(el, "unknown element, ignored")
     for c, d in zip(door_els, m.doors):
-        if any(rm.smooth and _on_edge(d, rm.points) for rm in m.rooms + [h for r in m.rooms for h in r.holes]):
-            ctx.err(c, "doors on smooth rooms are not supported yet")
+        for rm in m.rooms + [h for r in m.rooms for h in r.holes]:
+            i = _on_edge(d, rm.points)
+            if i is not None and curved(rm)[i]:
+                ctx.err(c, 'a door must lie on a straight edge; make that edge straight (<edge smooth="false">)')
+                break
     return m, r
 
 
-def _on_edge(d: Door, pts) -> bool:
-    """Both door ends lie on one edge of the polygon."""
+def _on_edge(d: Door, pts) -> int | None:
+    """The edge of the polygon that both door ends lie on, or None."""
 
     def on(p, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -730,15 +794,46 @@ def _on_edge(d: Door, pts) -> bool:
         t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ln if ln else -1
         return ln and abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / ln < 1e-3 and -1e-3 <= t <= ln + 1e-3
 
-    return any(on(d.a, a, b) and on(d.b, a, b) for a, b in zip(pts, pts[1:] + pts[:1]))
+    return next((i for i, (a, b) in enumerate(zip(pts, pts[1:] + pts[:1])) if on(d.a, a, b) and on(d.b, a, b)), None)
 
 
-def room_surface(m: Map, room: Room | Hole) -> str | None:
-    """The surface material a room's (or hole's) walls get: its own `surface`, else its wall material's default."""
-    if room.surface is not None:
-        return room.surface or None
-    mat = m.materials.get(room.wall) if room.wall else None
+def curved(el) -> list[bool]:
+    """Per edge of a room, hole, area or line: is it drawn as a curve (its <edge smooth>, else the element's)."""
+    n = len(el.points) - isinstance(el, Line)
+    return [el.smooth if (e := el.edge_props.get(i)) is None or e.smooth is None else e.smooth for i in range(n)]
+
+
+def edge_wall(el: Room | Hole, i: int) -> str | None:
+    """The wall material of edge i: its <edge wall>, else the element's (\"\" = no wall, None = a thin line)."""
+    e = el.edge_props.get(i)
+    return el.wall if e is None or e.wall is None else e.wall
+
+
+def edge_surface(m: Map, el: Room | Hole | Area, i: int) -> str | None:
+    """The surface material on edge i, or None: its <edge surface>, else the element's surface if `edges` has i."""
+    e = el.edge_props.get(i)
+    if e is not None and e.surface is not None:
+        return e.surface or None
+    if el.edges is not None and i not in el.edges:
+        return None
+    if isinstance(el, Area):
+        return el.surface
+    if el.surface is not None:
+        return el.surface or None
+    wall = edge_wall(el, i)
+    mat = m.materials.get(wall) if wall else None
     return mat.surface if mat else None
+
+
+def edge_line_surface(ln: Line, i: int) -> str | None:
+    """The side-strip material on segment i of a line: its <edge surface>, else the line's (None = none)."""
+    e = ln.edge_props.get(i)
+    return ln.surface if e is None or e.surface is None else e.surface or None
+
+
+def edge_material(ln: Line, i: int) -> str:
+    e = ln.edge_props.get(i)
+    return e.material if e is not None and e.material else ln.material
 
 
 def classes_json(m: Map, url) -> dict:

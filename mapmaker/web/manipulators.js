@@ -9,20 +9,36 @@
 export const fmt = v => String(+(+v).toFixed(3));
 export const parsePts = s => (s || '').trim().split(/\s+/).filter(Boolean).map(p => p.split(',').map(Number));
 export const fmtPts = pts => pts.map(p => p.map(fmt).join(',')).join(' ');  // keeps a line point's width (x,y,w)
-// Same uniform Catmull-Rom curve as render.smooth: n points per edge, every coordinate interpolated.
-export function smooth(pts, closed, n = 8) {
+// Same as render._smooth: a uniform Catmull-Rom curve, n points per curved edge; `curved` (per edge, null = all)
+// leaves the other edges straight (one segment). Every coordinate is interpolated. Returns {pts, src}: src[j] is
+// the element edge (point i -> i+1) that output edge j belongs to.
+export function smoothEdges(pts, closed, curved = null, n = 8) {
   const m = pts.length;
-  if (m < (closed ? 3 : 2)) return pts;
-  const at = i => pts[closed ? ((i % m) + m) % m : Math.max(0, Math.min(m - 1, i))], out = [];
+  if (m < (closed ? 3 : 2)) return { pts, src: pts.slice(closed ? 0 : 1).map((_, i) => i) };
+  const at = i => pts[closed ? ((i % m) + m) % m : Math.max(0, Math.min(m - 1, i))];
+  const tangent = i => at(i).map((_, j) => (at(i + 1)[j] - at(i - 1)[j]) / 2);  // a per-vertex corner mode goes here
+  const out = [], src = [];
   for (let i = 0; i < (closed ? m : m - 1); i++) {
-    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    if (curved && !curved[i]) { out.push(pts[i]); src.push(i); continue; }
+    const p1 = at(i), p2 = at(i + 1), m1 = tangent(i), m2 = tangent(i + 1);
     for (let k = 0; k < n; k++) {
-      const t = k / n;
-      out.push(p1.map((b, j) => { const a = p0[j], c = p2[j], d = p3[j];
-        return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3); }));
+      const t = k / n, h00 = 2 * t ** 3 - 3 * t ** 2 + 1, h10 = t ** 3 - 2 * t ** 2 + t, h01 = 3 * t ** 2 - 2 * t ** 3, h11 = t ** 3 - t ** 2;
+      out.push(p1.map((a, j) => h00 * a + h10 * m1[j] + h01 * p2[j] + h11 * m2[j]));
+      src.push(i);
     }
   }
-  return closed ? out : [...out, pts[m - 1]];
+  return { pts: closed ? out : [...out, pts[m - 1]], src };
+}
+export const smooth = (pts, closed, curved = null, n = 8) => smoothEdges(pts, closed, curved, n).pts;
+// Per edge of a room, hole, area or line: drawn curved? Its <edge smooth>, else the element's smooth.
+export function curvedOf(el) {
+  const n = parsePts(el.getAttribute('points')).length - (el.tagName === 'line' ? 1 : 0);
+  const own = el.getAttribute('smooth') === 'true', c = Array.from({ length: Math.max(n, 0) }, () => own);
+  for (const e of el.children) {
+    const i = +e.getAttribute('i');
+    if (e.tagName === 'edge' && e.hasAttribute('smooth') && i >= 0 && i < n) c[i] = e.getAttribute('smooth') === 'true';
+  }
+  return c;
 }
 const num = (el, a, d = 0) => (el.hasAttribute(a) ? +el.getAttribute(a) : d);
 const snap = (v, free) => (free ? v : Math.round(v));
@@ -102,15 +118,15 @@ export const manipulators = {
   // line only: one handle per vertex on the band's right edge; dragging it sets that point's width (x,y,w)
   width: {
     handles(el, ctx) {
-      const pts = parsePts(el.getAttribute('points')), sm = el.getAttribute('smooth') === 'true';
+      const pts = parsePts(el.getAttribute('points')), c = curvedOf(el);
       return pts.map((p, i) => {
-        const [nx, ny] = normalAt(pts, i, sm), h = widthAt(el, ctx, p) / 2;
+        const [nx, ny] = normalAt(pts, i, c[i - 1] ?? c[i]), h = widthAt(el, ctx, p) / 2;
         return { id: `w${i}`, x: p[0] + nx * h, y: p[1] + ny * h, minor: true };
       });
     },
     drag(el, ctx, id, p) {
       const pts = parsePts(el.getAttribute('points')), i = +id.slice(1);
-      const [nx, ny] = normalAt(pts, i, el.getAttribute('smooth') === 'true');
+      const c = curvedOf(el), [nx, ny] = normalAt(pts, i, c[i - 1] ?? c[i]);
       let w = 2 * Math.abs((p.x - pts[i][0]) * nx + (p.y - pts[i][1]) * ny);
       if (!ctx.free) w = Math.round(w / 0.05) * 0.05;
       pts[i] = [pts[i][0], pts[i][1], w];
