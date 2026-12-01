@@ -10,6 +10,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - **MVP** (559352a): XML model + `check`, SVG/PNG render, `.dd2vtt` export (Roll20 import tested), `asset add`
   with seamless 1D/2D, `serve` GUI with live reload, stale-write protection (409 + replay), undo/redo,
   sprite variants, agent skill.
+- Snap interval drop-down (1, 1/2, 1/4, 1/8 cell, off), remembered in localStorage.
 - Lockable base layer: `<base locked="true">` (1a74310).
 - Gentler mouse-wheel zoom, zoom slider, click the zoom % to fit the view (58b82a8).
 - Class inspector: click a class to see and edit its variants (add, remove, reorder), size, flags, id and

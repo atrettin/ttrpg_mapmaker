@@ -41,7 +41,7 @@ export function curvedOf(el) {
   return c;
 }
 const num = (el, a, d = 0) => (el.hasAttribute(a) ? +el.getAttribute(a) : d);
-const snap = (v, free) => (free ? v : Math.round(v));
+const snap = (v, ctx) => (ctx.free || !ctx.step ? v : Math.round(v / ctx.step) * ctx.step); // ctx.step: grid step in cells, 0 = off
 // A line point's band width: its own third value, else width=, else the material's thickness (ctx.thickness).
 const widthAt = (el, ctx, p) => p[2] ?? (num(el, 'width') || ctx.thickness || 0.25);
 // Unit normal (right of travel) at vertex i of an open polyline; on a smooth line, the curve's own tangent there.
@@ -59,7 +59,7 @@ export const manipulators = {
     body: true,
     handles: () => [],
     drag(el, ctx, id, p, start) {
-      const dx = snap(p.x - start.x, ctx.free), dy = snap(p.y - start.y, ctx.free);
+      const dx = snap(p.x - start.x, ctx), dy = snap(p.y - start.y, ctx);
       if (el.hasAttribute('points')) return { points: fmtPts(parsePts(el.getAttribute('points')).map(([x, y, ...w]) => [x + dx, y + dy, ...w])) };
       if (el.hasAttribute('from')) {
         const sh = a => fmtPts(parsePts(el.getAttribute(a)).map(([x, y]) => [x + dx, y + dy]));
@@ -95,7 +95,7 @@ export const manipulators = {
     },
     drag(el, ctx, id, p) {
       const pts = parsePts(el.getAttribute('points'));
-      const q = [snap(p.x, ctx.free), snap(p.y, ctx.free)];
+      const q = [snap(p.x, ctx), snap(p.y, ctx)];
       const i = +id.slice(1);
       if (id[0] === 'v') pts[i] = [...q, ...pts[i].slice(2)];  // keep the vertex's width
       else {
@@ -145,7 +145,8 @@ export const manipulators = {
       const [ox, oy] = id === 'from' ? [bx, by] : [ax, ay];
       const len = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / len, uy = (by - ay) / len;
       let t = (p.x - ox) * ux + (p.y - oy) * uy;
-      if (!ctx.free) t = Math.round(t * 2) / 2;
+      const s = ctx.free ? 0 : Math.min(ctx.step, 0.5);  // half cells at snap 1, as before; finer steps go finer
+      if (s) t = Math.round(t / s) * s;
       if (Math.abs(t) < 0.5) t = t < 0 ? -0.5 : 0.5;
       return { [id]: fmtPts([[ox + ux * t, oy + uy * t]]) };
     },

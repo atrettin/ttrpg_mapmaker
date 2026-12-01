@@ -12,7 +12,7 @@ const S = {
   selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
   floorMat: null, wallMat: null, areaMat: null, lineMat: null,
-  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true,
+  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true, snap: snapPref(),
   zoom: 1, panX: 20, panY: 20, mouse: null,
 };
 
@@ -327,7 +327,7 @@ function objRadius(el) {
 }
 
 // What a manipulator may need besides the element: Alt held, object radius, a line material's thickness.
-const manipCtx = (el, free) => ({ free, radius: objRadius(el), thickness: S.info.materials[el.getAttribute('material')]?.thickness });
+const manipCtx = (el, free) => ({ free, step: S.snap, radius: objRadius(el), thickness: S.info.materials[el.getAttribute('material')]?.thickness });
 
 const SHAPES = ['room', 'hole', 'area', 'line'];
 const edgeCount = el => (SHAPES.includes(el?.tagName) ? parsePts(el.getAttribute('points')).length - (el.tagName === 'line' ? 1 : 0) : 0);
@@ -859,13 +859,19 @@ function toCell(e) {
   const r = $('#overlay').getBoundingClientRect(), { width: W, height: H } = S.info.map;
   return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
 }
-const snapPt = (p, free) => (free ? [p.x, p.y] : [Math.round(p.x), Math.round(p.y)]);
+// Grid snap interval in cells (0 = off), remembered in localStorage.
+function snapPref() {
+  try { const v = localStorage.getItem('mapmaker.snap'); if (['0', '1', '0.5', '0.25', '0.125'].includes(v)) return +v; } catch {}
+  return 1;
+}
+const snapTo = (v, off = 0) => (S.snap ? Math.round((v - off) / S.snap) * S.snap + off : v);
+const snapPt = (p, free) => (free ? [p.x, p.y] : [snapTo(p.x), snapTo(p.y)]);
 
 function stampPos(p) {
   const s = S.info.classes[S.stampClass]?.sprites[0] || { w: 1, h: 1 };
   const odd90 = S.stampRot % 180 !== 0;
   const [w, h] = odd90 ? [s.h, s.w] : [s.w, s.h];
-  const sn = (v, size) => (Math.round(size) % 2 ? Math.floor(v) + 0.5 : Math.round(v));
+  const sn = (v, size) => (S.snap === 1 && Math.round(size) % 2 ? Math.floor(v) + 0.5 : snapTo(v)); // odd sprites centre on a half cell only at step 1
   return { x: sn(p.x, w), y: sn(p.y, h) };
 }
 
@@ -961,7 +967,7 @@ function placeDoor(p) {
   }
   if (!best) return status('Click closer to a straight wall to place a door (curved edges can\'t have one).', true);
   const half = Math.min(0.5, best.len / 2);
-  const c = Math.min(Math.max(Math.round(best.t - 0.5) + 0.5, half), best.len - half);
+  const c = Math.min(Math.max(snapTo(best.t, 0.5), half), best.len - half);
   const at = t => [best.a[0] + best.ux * t, best.a[1] + best.uy * t];
   addElement('door', { kind: $('#door-kind').value, from: fmtPts([at(c - half)]), to: fmtPts([at(c + half)]) }, 'base');
 }
@@ -1054,7 +1060,8 @@ vp.addEventListener('pointermove', e => {
   }
   if (d.kind === 'rect') {
     const q = snapPt(p, e.altKey);
-    if (Math.abs(q[0] - d.start[0]) >= 1 || Math.abs(q[1] - d.start[1]) >= 1) S.draw.rect = [d.start, q];
+    const min = S.snap || 0.1;  // snap off: ignore click jitter
+    if (Math.abs(q[0] - d.start[0]) >= min || Math.abs(q[1] - d.start[1]) >= min) S.draw.rect = [d.start, q];
     return drawOverlay();
   }
   if (d.kind === 'handle') {
@@ -1129,7 +1136,7 @@ document.addEventListener('keydown', e => {
       const c = x.cloneNode(true);
       for (const e of [c, ...c.getElementsByTagName('*')]) e.removeAttribute('id');  // a room's holes too
       x.after(c);
-      setMoved(c, manipulators.move.drag(c, { free: false }, 'body', { x: 1, y: 1 }, { x: 0, y: 0 }));
+      setMoved(c, manipulators.move.drag(c, { free: false, step: 1 }, 'body', { x: 1, y: 1 }, { x: 0, y: 0 }));
       return c;
     });
   }
@@ -1173,6 +1180,8 @@ document.addEventListener('keydown', e => {
 document.querySelectorAll('#tools button').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
 $('#undo').onclick = () => history(S.undo, S.redo);
 $('#redo').onclick = () => history(S.redo, S.undo);
+$('#snap').value = String(S.snap);
+$('#snap').onchange = e => { S.snap = +e.target.value; try { localStorage.setItem('mapmaker.snap', e.target.value); } catch {} };
 $('#grid-toggle').onclick = () => { S.grid = !S.grid; drawOverlay(); };
 $('#light-toggle').onclick = e => { S.light = !S.light; e.target.classList.toggle('active', S.light); refresh(); };
 $('#add-layer').onclick = () => {
