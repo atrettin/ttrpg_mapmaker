@@ -31,7 +31,8 @@ A selected line shows a small handle on its edge at every vertex: drag it to set
 Click an edge of a selected room, hole, area or line (or its midpoint handle) to edit just that edge: straight or
 curved (C), its wall/surface/material, or Delete it (a line splits, a closed shape merges the edge's two vertices);
 Esc or "← Back" returns to the whole shape. Doors go on straight edges. Every material can be used as floor, wall,
-area, line or surface.
+area, line or surface. The sidebar's Lighting section sets the map's `ambient` (1 = fully lit, no lighting; rooms and the background
+can override it) and `ao` (0 = off).
 Click a class to edit it (variants, size, flags) in the Inspector and to stamp it.
 The dropdown next to the title switches between the project's maps (floors) and creates new ones; double-click
 stairs with a `link` to go to the other floor.

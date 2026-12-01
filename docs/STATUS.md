@@ -46,7 +46,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
 - Ambient occlusion: `ao="0.4"` on `<map>` (0 to 1, default 0 = off) darkens room floors (and lit ground) near walls, closed doors and
   `blocks_sight` objects, more in corners and narrow gaps; baked into the PNG and `.dd2vtt` image, independent of `ambient`.
-  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded.
+  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the sidebar's Lighting
+  section (below Background) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
 - Furniture drop shadows: `<class shadow="true|false">`, default `blocks_movement`: a soft offset shadow
   in map space (an SVG filter), baked into PNG and `.dd2vtt`.
 

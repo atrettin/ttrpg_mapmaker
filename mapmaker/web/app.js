@@ -6,6 +6,7 @@ const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 const BASE = 40; // screen px per cell at zoom 1
 
+const MAP_SLIDERS = [['ambient', '1'], ['ao', '0']];  // <map> attributes in the Lighting section, with defaults
 const S = {
   mapPath: null, maps: [], docs: {}, info: null,  // mapPath: the open map, relative to the project folder
   tool: 'select', sel: null,            // sel = {idx, edge}: element idx in the map file; edge i of it, if picked
@@ -437,6 +438,10 @@ function renderPanels() {
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
+  for (const [a, d] of MAP_SLIDERS) {
+    $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
+    $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
+  }
 
   // materials
   const mats = $('#materials');
@@ -1206,6 +1211,10 @@ $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
 $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 $('#bg-lit').onchange = e => bgEdit({ lit: e.target.checked ? 'true' : null });
 $('#bg-ambient').onchange = e => bgEdit({ ambient: e.target.value });
+for (const [a, d] of MAP_SLIDERS) {  // the default value removes the attribute
+  $(`#map-${a}`).oninput = e => { $(`#map-${a}-val`).value = (+e.target.value).toFixed(2); };
+  $(`#map-${a}`).onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { [a]: +e.target.value === +d ? null : e.target.value }));
+}
 
 // import
 async function uploadAsset(file, params) {  // -> {id, file} or null (error shown)
