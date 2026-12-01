@@ -84,7 +84,9 @@ Library definitions:
 - **Rooms**: each `<room>` polygon gets a floor fill and walls along all of its edges. Walls automatically face
   *into* the room (the top edge of a 1D image is its "front"); `flip="true"` on a room makes them face out. Overlapping
   rooms are **not** merged unless they share a group: draw an L-shape as one polygon. Two rooms sharing an edge both
-  draw that wall, and each gets its own surface on its side.
+  draw that wall, and each gets its own surface on its side. Where floors overlap, a room lying entirely inside
+  another room paints its floor on top (a dais or stage drawn inside a hall), whatever the order in the file;
+  otherwise the later room in the file lies on top.
 - **Merged rooms**: rooms with the same `merge="<group>"` (any name) get walls only on the outline of their union,
   so they read as one space with several floors: cave halls, a hall with a carpeted dais. Let them overlap. Each wall
   piece keeps its own room's wall, surface and `edges`; holes (pillars, abysses) work as usual. Later rooms lie on

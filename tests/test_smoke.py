@@ -11,7 +11,7 @@ from PIL import Image
 from mapmaker import assets
 from mapmaker.export import to_dd2vtt
 from mapmaker.model import Line, canonical, load
-from mapmaker.render import edge_of, mitres, render_png, render_svg, shape, smooth, wall_segments
+from mapmaker.render import edge_of, floor_order, mitres, render_png, render_svg, shape, smooth, wall_segments
 
 EX = Path(__file__).parent.parent / "examples" / "cinema"
 
@@ -495,6 +495,20 @@ def test_merged_rooms_wall_only_the_union(tmp_path):
     assert 'mask="url(#rblend-' in text and 'clip-path="url(#under-' in text
     edit(mp, 'merge="g" blend', "blend")
     assert any("needs merge" in e for e in load(mp)[1].errors)
+
+
+def test_room_inside_another_paints_its_floor_on_top(tmp_path):
+    mp = copy_example(tmp_path).with_name("nested.map.xml")
+    mp.write_text(
+        MERGED.replace(' blend="0.5"', "").replace(
+            "</base>", '<room id="hall" floor="cavefloor" wall="brick" points="0,0 12,0 12,8 0,8"/></base>'
+        )
+    )
+    m, r = load(mp)
+    assert r.errors == []
+    assert [x.id for x in floor_order(m)] == ["hall", "a", "b"]  # inside the later hall; the group keeps its order
+    text = render_svg(m, lambda p: p.name)
+    assert text.index("url(#p-cavefloor)") < text.index("url(#p-tiles)") < text.index("url(#p-carpet)")
 
 
 def test_line_fade_masks_end_caps(tmp_path):

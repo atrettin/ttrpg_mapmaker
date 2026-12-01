@@ -61,6 +61,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   group's earlier rooms; outer walls stay hard. Booleans come from shapely (new dependency); `mapmaker/geometry.py`
   converts point lists to shapely and maps result edges back to the input edges. The grotto is now four merged halls
   with cavefloor, gravel, slate and moss floors.
+- Nested floors: a room lying inside another room (not of its merge group) paints its floor on top of it, whatever
+  the document order (`floor_order` in render.py). Otherwise floors follow document order.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -121,6 +123,8 @@ Simplifications that work for now; revisit if they cause trouble.
 - Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
   ([render.py](../mapmaker/render.py)).
 - A hole cuts only its own room's floor: in a merge group, another room's floor still shows through it.
+- Nested floors sort by containment depth per room: if a merge group's earlier room lies inside another room and a
+  later one doesn't, the two swap where they overlap. Sort whole groups if that ever matters.
 - A door on the seam between two merged rooms (no wall there) is not detected by `check`.
 - Where a merged room's wall hands over to another room's wall at a convex union corner, both wall surfaces end
   square instead of mitred, leaving a ~2 px wedge of wall core at 80 ppc. Fix: pass one `edges` set for the whole
