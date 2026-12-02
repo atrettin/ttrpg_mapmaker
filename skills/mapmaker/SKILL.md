@@ -35,7 +35,7 @@ project/
 
 ## Schema (version 1)
 ```xml
-<map version="1" name="Cinema" width="32" height="18" ppc="100" ambient="1">  <!-- size in cells; ppc = export px per cell; ambient: see Lights -->
+<map version="1" name="Cinema" width="32" height="18" ppc="70" ambient="1">  <!-- size in cells; ppc = export px per cell (default 70, as Roll20); ambient: see Lights -->
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
   <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->

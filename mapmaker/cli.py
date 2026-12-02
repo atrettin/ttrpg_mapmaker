@@ -29,7 +29,7 @@ def cmd_new(a):
     if mp.exists():
         sys.exit(f"{mp} already exists")
     mp.write_text(
-        NEW_MAP.format(name=d.resolve().name, width=30, height=20, ppc=100, include="library.xml"), encoding="utf-8"
+        NEW_MAP.format(name=d.resolve().name, width=30, height=20, ppc=70, include="library.xml"), encoding="utf-8"
     )
     print(mp)
 

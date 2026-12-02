@@ -293,7 +293,7 @@ class Map:
     name: str = ""
     width: float = 20
     height: float = 15
-    ppc: int = 100
+    ppc: int = 70  # Roll20 assumes 70 px per cell
     background_color: str = "#000000"
     ambient: float = 1.0  # light level of unlit areas; 1 = no lighting pass
     background_material: str | None = None
@@ -606,7 +606,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
         ctx.err(root, f"version must be '{VERSION}' (got {root.get('version')!r})")
     m.name = root.get("name", path.stem)
     m.width, m.height = ctx.num(root, "width", 20.0), ctx.num(root, "height", 15.0)
-    m.ppc = int(ctx.num(root, "ppc", 100.0))
+    m.ppc = int(ctx.num(root, "ppc", 70.0))
 
     def ambient(el, default):
         v = ctx.num(el, "ambient", default)

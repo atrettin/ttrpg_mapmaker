@@ -466,7 +466,7 @@ function renderPanels() {
   $('#map-height').value = doc.documentElement.getAttribute('height') ?? '';
   $('#map-height').placeholder = '15';  // the model's default
   $('#map-ppc').value = doc.documentElement.getAttribute('ppc') ?? '';
-  $('#map-ppc').placeholder = '100';  // the model's default
+  $('#map-ppc').placeholder = '70';  // the model's default
   for (const [a, d] of MAP_SLIDERS) {
     $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
     $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
