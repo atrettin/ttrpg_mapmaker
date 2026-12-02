@@ -102,6 +102,10 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Hex grid.**
 
 ### Rendering and export
+- **AO opt-out per line/area**: with `ao` > 0 every line and area is shaded; water or glowing paths may want an
+  attribute to stay unshaded.
+- **Faster AO on lines/areas**: each extra AO `<use>` re-blurs the whole map; give each run its own blur filter
+  limited to its bounding box (+3×AO_SPREAD).
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
@@ -113,6 +117,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 
 ### GUI
+- **Unset slider display**: a label's `size` and a line's `width` show their slider at the minimum when unset; show
+  the real default (or the material's thickness) greyed instead.
 - **Class editor for composite classes**: draw them on the canvas in local space (needs composite classes first).
 - **Prop editing** in the class inspector (shown read-only; edit them in the XML).
 - **Door flip / door-swing manipulator.**
@@ -126,6 +132,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Native window shell** (it's a browser tab for now).
 
 ### Tooling
+- **JS/Python smoothing parity test**: a pytest running `smoothEdges` (manipulators.js) under node against
+  `render.smooth`, so the two copies can't drift.
 - **Diffusion `generate`**: agents use their own image tools plus `mapmaker asset add`; a command-hook design is
   the likely fit.
 - **Global asset library** shared across projects.

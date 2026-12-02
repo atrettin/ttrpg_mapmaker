@@ -686,8 +686,10 @@ def _drop_filter(op, blur, dx, dy) -> tuple[str, str]:
     vals = [round(v, 3) for v in (op, blur, dx, dy)]  # 3 places: the GUI's 0.085 distance shares the default filter
     name = "_".join(f"{v:g}".replace("-", "m").replace(".", "p") for v in vals)
     fid = "drop" if vals == DROP_DEFAULT else f"drop_{name}"
+    # a long shadow needs room beyond the object's box; a short one doesn't (a bigger region costs resvg per object)
+    lo, size = (-100, 300) if math.hypot(dx, dy) + 3 * blur > 0.3 else (-50, 200)
     return fid, (
-        f'<filter id="{fid}" x="-100%" y="-100%" width="300%" height="300%">'
+        f'<filter id="{fid}" x="{lo}%" y="{lo}%" width="{size}%" height="{size}%">'
         f'<feDropShadow dx="{vals[2]:g}" dy="{vals[3]:g}" stdDeviation="{vals[1]:g}" flood-color="#000" '
         f'flood-opacity="{vals[0]:g}"/></filter>'
     )

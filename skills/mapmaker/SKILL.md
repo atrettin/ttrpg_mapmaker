@@ -145,7 +145,7 @@ Library definitions:
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
   street, a yard: lanterns outside a building); abyss holes (`wall=""`) stay dark either way, while a walled hole on lit ground is outdoors (an inner courtyard: lit, at the background's `ambient`). Shadows have soft edges and a weak fill light bounced off nearby walls, so they are never fully black. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
-  VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
+  VTT lights it from the exported lights and the map's ambient; per-room, hole, line and background levels are not exported).
   `ambient` on a `<hole>` sets the light level of the hole's area (default: the room's; a stair well down into a
   cellar: `<hole ambient="0.3">`), and everything drawn over the hole gets that level too (stairs, a bridge: the
   darkness works by region). `ambient` on a `<line>` sets its level over its whole band, whatever lies beneath

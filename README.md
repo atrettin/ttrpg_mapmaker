@@ -24,7 +24,7 @@ booth, and a trap door behind the screen leads down to a lit cave grotto (`grott
 
 **GUI keys:** V select · W room · H hole (pillar/abyss in a room) · D door · A area · L line · S stamp · R rotate 90° (Shift: −90°) · F flip · C smooth (also while drawing) ·
 Cmd/Ctrl+D duplicate · arrows nudge 0.05 cell (Shift: to the next snap grid line; a burst is one undo step) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·
-G grid · Light toggles lights and shadows (maps with an `ambient` < 1, on the map, a room or the background) · 0 fit view · snap drop-down = position step (1, 1/2, 1/4, 1/8 cell or off), Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
+G grid · Light toggles lights and shadows (maps with an `ambient` < 1, on the map, a room, a hole, a line or the background) · 0 fit view · snap drop-down = position step (1, 1/2, 1/4, 1/8 cell or off), Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
 pinch or Ctrl/Cmd+wheel to zoom.
 A selected line shows a small handle on its edge at every vertex: drag it to set the line's width there
 (it tapers; 0.05 steps, Alt = free).
@@ -34,7 +34,7 @@ Esc or "← Back" returns to the whole shape. Doors go on straight edges. Every 
 area, line or surface. With nothing selected the Inspector shows the map's settings (name, size, pixels per cell for exports, background, lighting): lighting sets the map's `ambient` (1 = fully lit, no lighting; rooms and the background
 can override it) and `ao` (0 = off; lines and areas are shaded too; `ao_side` on a room, hole or edge limits it to the outside or inside, e.g. a raised stage, or turns it off with `none`; on a `blocks_sight` line, to its left or right).
 Click a class to edit it (variants, size, flags, drop shadow) in the Inspector and to stamp it. Inspector controls match the attribute type (checkboxes, sliders, dropdowns, colour pickers); an object's Shadow section can override its class's shadow per attribute.
-**Light**: the class inspector's Light section ticks a class into a light source (a `<light>` child; unticking removes it) and sets its radius, colour and intensity (0-2; the `.dd2vtt` light intensity). An object's Light section overrides them per instance (`light="false"`, `light_radius`, `light_color`, `light_intensity`); the class values show greyed, ↺ goes back to them. Lights only show on maps with an `ambient` < 1.
+**Light**: the class inspector's Light section ticks a class into a light source (a `<light>` child; unticking removes it) and sets its radius, colour and intensity (0-2; the `.dd2vtt` light intensity). An object's Light section overrides them per instance (`light="false"`, `light_radius`, `light_color`, `light_intensity`); the class values show greyed, ↺ goes back to them. Lights only show where some `ambient` < 1 (on the map, a room, a hole, a line or the background).
 The dropdown next to the title switches between the project's maps (floors) and creates new ones; double-click
 stairs with a `link` to go to the other floor.
 

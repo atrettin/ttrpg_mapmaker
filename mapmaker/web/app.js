@@ -767,9 +767,11 @@ function buildInspector(box) {
       if (!sides) o.disabled = 'A line casts ambient occlusion only if it blocks sight';
     }
     if (a === 'blend' && tag === 'room' && !el.hasAttribute('merge')) o.disabled = 'blend fades a merged room into its group: set merge first';
-    if (a === 'ambient') {  // a hole inherits its room's level
-      const base = tag === 'hole' ? el.parentElement : null;
-      o.inherit = base?.getAttribute('ambient') ?? mapDoc().documentElement.getAttribute('ambient') ?? '1';
+    if (a === 'ambient') {  // a hole inherits its room's level; a walled hole on lit ground (a courtyard) the background's
+      const root = mapDoc().documentElement, bg = root.querySelector('base > background');
+      const yard = tag === 'hole' && bg?.getAttribute('lit') === 'true' && el.getAttribute('wall') !== '';
+      const base = yard ? bg : tag === 'hole' ? el.parentElement : null;
+      o.inherit = base?.getAttribute('ambient') ?? root.getAttribute('ambient') ?? '1';
       if (tag === 'line') o.inheritLabel = "floor's";  // the level beneath varies along the line: the slider shows the map's
     }
     if (a === 'wall' && tag === 'hole') Object.assign(o, { none: 'abyss (no wall)', unset: "room's wall" });
