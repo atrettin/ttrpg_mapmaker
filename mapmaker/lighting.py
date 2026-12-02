@@ -11,7 +11,7 @@ import shapely
 
 from . import geometry
 from .export import _obj_outline
-from .model import Area, Line, Map, Obj, edge_ao_side
+from .model import Area, Line, Map, Obj, edge_ao_side, effective_light
 from .render import _f, _pts, _region, edge_of, floor_order, line_widths, merge_groups, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
@@ -122,14 +122,9 @@ def occluders(m: Map, skip=None, one_sided=None):
 
 
 def lights(m: Map):
-    """(obj, radius, color) for every object whose class has a <light> (hidden layers too: the light is the object's
+    """(obj, radius, color, intensity) for every object with a light (hidden layers too: the light is the object's
     property, not its picture)."""
-    return [
-        (it, *k.light)
-        for lay in m.layers
-        for it in lay.items
-        if isinstance(it, Obj) and (k := m.classes.get(it.cls)) and k.light
-    ]
+    return [(it, *lt) for lay in m.layers for it in lay.items if isinstance(it, Obj) and (lt := effective_light(m, it))]
 
 
 def line_outline(m: Map, ln: Line, exact: bool = False):
@@ -304,7 +299,7 @@ def lighting_svg(m: Map) -> list[str]:
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
     every = occluders(m)  # once: smoothing the walls is the slow part; only a blocks_sight light needs its own list
-    for i, (o, radius, color) in enumerate(lights(m)):
+    for i, (o, radius, color, power) in enumerate(lights(m)):
         color = escape(color)
         k = m.classes.get(o.cls)
         segs = occluders(m, skip=o) if k and k.blocks_sight else every
@@ -318,15 +313,18 @@ def lighting_svg(m: Map) -> list[str]:
             f'<stop offset="0" stop-color="#000"/><stop offset="0.5" stop-color="#000" stop-opacity="0.7"/>'
             f'<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
             f'<radialGradient id="lk{i}" gradientUnits="userSpaceOnUse" {c}>'
-            f'<stop offset="0" stop-color="{color}" stop-opacity="{GLOW_OPACITY}"/>'
+            f'<stop offset="0" stop-color="{color}" stop-opacity="{_f(GLOW_OPACITY * power)}"/>'
             f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></radialGradient>'
         )
-        cuts.append(f'<circle {c} fill="url(#lg{i})" clip-path="url(#lc{i})"/>')
+        cut = f' fill-opacity="{_f(min(1, power))}"' if power != 1 else ""  # intensity > 1 only brightens the glow
+        cuts.append(f'<circle {c} fill="url(#lg{i})"{cut} clip-path="url(#lc{i})"/>')
         glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
         if not bounce.is_empty:
             rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(bounce))
             defs.append(f'<clipPath id="lb{i}"><path d="{rings}" clip-rule="evenodd"/></clipPath>')
-            bounces.append(f'<circle {c} fill="url(#lg{i})" fill-opacity="{BOUNCE}" clip-path="url(#lb{i})"/>')
+            bounces.append(
+                f'<circle {c} fill="url(#lg{i})" fill-opacity="{_f(BOUNCE * min(1, power))}" clip-path="url(#lb{i})"/>'
+            )
     region = f'filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"'
     defs.append(
         f'<filter id="lsoft" {region}><feGaussianBlur stdDeviation="{_f(SOFT)}"/></filter>'

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,7 +37,9 @@ SHADOW_DEFAULTS = {
 }
 SHADOW_MAX = {"shadow_opacity": 1.0}  # the others only need to be >= 0 (angle: any finite number)
 SHADOW_ATTRS = ("shadow", *SHADOW_DEFAULTS)
-OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link", *SHADOW_ATTRS}
+LIGHT_INTENSITY_MAX = 2.0
+LIGHT_ATTRS = ("light", "light_radius", "light_color", "light_intensity")
+OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link", *SHADOW_ATTRS, *LIGHT_ATTRS}
 # Template for a new map (`mapmaker new`, and New map… in the GUI).
 NEW_MAP = """<map version="1" name="{name}" width="{width:g}" height="{height:g}" ppc="{ppc}">
   <include src="{include}"/>
@@ -139,7 +142,7 @@ class Klass:
     blocks_sight: bool
     shadow: bool
     shadow_style: dict  # SHADOW_DEFAULTS, overridden by the class's own attributes
-    light: tuple[float, str] | None
+    light: tuple[float, str, float] | None  # (radius, color, intensity) of the <light> child
     file: Path
     chain: list[str] = field(default_factory=list)
     manipulators: list[str] = field(default_factory=list)
@@ -260,6 +263,7 @@ class Obj:
     desc: str
     params: dict
     shadow: dict = field(default_factory=dict)  # only the shadow attributes this instance sets
+    light: dict = field(default_factory=dict)  # only the light attributes this instance sets (LIGHT_ATTRS)
 
 
 @dataclass
@@ -385,6 +389,26 @@ class _Ctx:
             out[a] = v
         return out
 
+    def light(self, el, names=("radius", "color", "intensity")) -> dict:
+        """The light values `el` sets, keyed radius/color/intensity (`names` = their attribute names), checked."""
+        out = {}
+        for key, a in zip(("radius", "color", "intensity"), names):
+            if a not in el.attrib:
+                continue
+            v = el.get(a)
+            if key == "color":
+                ok = re.fullmatch(r"#[0-9a-fA-F]{6}", v)
+                msg = "a colour like #ffd9a0"
+            else:
+                v = self.num(el, a, 1.0)
+                ok = math.isfinite(v) and (0 < v if key == "radius" else 0 <= v <= LIGHT_INTENSITY_MAX)
+                msg = "a positive number" if key == "radius" else f"between 0 and {LIGHT_INTENSITY_MAX:g}"
+            if ok:
+                out[key] = v
+            else:
+                self.err(el, f"'{a}' must be {msg}, got {el.get(a)!r}")
+        return out
+
     def point(self, el, attr):
         pts = self.points(el, attr, minimum=1)
         return pts[0] if pts else (0.0, 0.0)
@@ -505,10 +529,10 @@ def _parse_class(el, ctx: _Ctx):
                 ctx.err(c, "missing attribute 'key'")
             props[c.get("key", "")] = (c.text or "").strip()
         elif c.tag == "light":
-            light = (ctx.num(c, "radius"), c.get("color", "#ffffff"))
-            if not 0 < light[0] < float("inf"):  # also rejects nan
-                ctx.err(c, f"'radius' must be a positive number, got {c.get('radius')!r}")
-                light = None
+            if "radius" not in c.attrib:
+                ctx.err(c, "missing attribute 'radius'")
+            lv = ctx.light(c)
+            light = (lv["radius"], lv.get("color", "#ffffff"), lv.get("intensity", 1.0)) if "radius" in lv else None
         elif c.tag in ("param", "area", "line"):
             ctx.err(c, f"<{c.tag}> inside a class is not supported yet")
         else:
@@ -528,6 +552,27 @@ def _parse_class(el, ctx: _Ctx):
         light,
         ctx.path,
     )
+
+
+def obj_light(ctx, c, k) -> dict:
+    """An <obj>'s light overrides, checked: `light` is a bool; light="true" needs a class with a <light>."""
+    out = ctx.light(c, LIGHT_ATTRS[1:])
+    out = {"light_" + a: v for a, v in out.items()}
+    if "light" in c.attrib:
+        out["light"] = ctx.bool(c, "light")
+        if out["light"] and k and not k.light:
+            ctx.err(c, f"light=\"true\": class '{k.id}' has no <light> to turn on; add one to the class")
+    return out
+
+
+def effective_light(m: Map, o: Obj) -> tuple[float, str, float] | None:
+    """(radius, color, intensity) of an object's light: the class's <light>, each value overridden by the instance's
+    light_* attributes; None if the class has none or the instance says light="false"."""
+    k = m.classes.get(o.cls)
+    if not k or not k.light or o.light.get("light") is False:
+        return None
+    r, c, i = k.light
+    return o.light.get("light_radius", r), o.light.get("light_color", c), o.light.get("light_intensity", i)
 
 
 def _resolve_classes(m: Map, r: Report):
@@ -868,6 +913,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             c.get("desc", ""),
                             params,
                             ctx.shadow(c),
+                            obj_light(ctx, c, k),
                         )
                     )
                 elif c.tag == "label":
@@ -964,7 +1010,7 @@ def classes_json(m: Map, url) -> dict:
                 "blocks_sight": k.blocks_sight,
                 "shadow": k.shadow,
                 **k.shadow_style,
-                "light": k.light and {"radius": k.light[0], "color": k.light[1]},
+                "light": k.light and dict(zip(("radius", "color", "intensity"), k.light)),
                 "sprites": [
                     {"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}
                     for s in k.sprites

@@ -930,3 +930,38 @@ def test_ambient_guards_and_ao_runs(tmp_path):
     # the floor's AO stops under a drawn line: it is not counted twice
     svg = render_svg(make(' ao="0.8"', "", line)[0], str)
     assert 'id="ao" href="#aosrc"' in svg
+
+
+def test_light_overrides(tmp_path):
+    from mapmaker.lighting import lighting_svg, lights
+
+    mp = copy_example(tmp_path)
+    m, _ = load(mp)
+    (o, *_, power), n = lights(m)[0], len(lights(m))
+    assert power == 1 and len(to_dd2vtt(m)["lights"]) == n
+    assert not re.search(
+        r'url\(#lg\d+\)" fill-opacity="[^"]*" clip-path="url\(#lc', "".join(lighting_svg(m))
+    )  # intensity 1: the cut as before
+    lib = mp.parent / "library.xml"
+    lib.write_text(re.sub(r"<light ", '<light intensity="0.5" ', lib.read_text(), count=1))
+    assert 0.5 in [x[3] for x in lights(load(mp)[0])]  # a class's own intensity is read
+    mid = f'<obj class="{o.cls}" x="{o.x:g}" y="{o.y:g}"'
+    assert mid in mp.read_text()
+    edit(mp, mid, mid + ' light_radius="9" light_color="#112233" light_intensity="0.5"')
+    m, r = load(mp)
+    assert r.errors == [] and lights(m)[0][1:] == (9, "#112233", 0.5)  # the instance wins over the class
+    assert to_dd2vtt(m)["lights"][0]["intensity"] == 0.5 and "fill-opacity" in lighting_svg(m)[0]
+    edit(mp, 'light_radius="9"', 'light="false"')
+    m, r = load(mp)
+    assert r.errors == [] and len(lights(m)) == n - 1 and len(to_dd2vtt(m)["lights"]) == n - 1
+
+
+def test_light_bad_values(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, '<obj class="chair"', '<obj class="chair" light="true"')  # the chair has no <light>
+    edit(mp.parent / "library.xml", 'radius="4" color="#ffcc88"', 'radius="4" color="red" intensity="3"')
+    _, r = load(mp)
+    msgs = " ".join(r.errors)
+    assert "light=" in msgs and "'color'" in msgs and "'intensity'" in msgs
+    edit(mp, 'light="true"', 'light_radius="-1"')
+    assert any("'light_radius'" in e for e in load(mp)[1].errors)

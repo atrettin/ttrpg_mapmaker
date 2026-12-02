@@ -44,6 +44,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); abyss holes stay dark, a walled hole on lit ground is lit at the background's ambient (a courtyard). `ambient` on a `<hole>` (inspector slider, inherits the room's) overrides that, and applies to everything drawn over the hole (stairs; also a bridge, trade-off); `ambient` on a `<line>` overrides whatever lies beneath its band (slider, "floor's" = beneath). `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
   map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
+  Light editing in the GUI: a Light section (class: on/off, radius, colour, intensity; object: per-instance overrides `light`, `light_*`). Intensity (0-2) scales the cut and glow, and maps to the `.dd2vtt` light `intensity`.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
 - Map inspector: with nothing selected the right-hand Inspector shows the map's name, width/height (cells),
   background and lighting settings.
@@ -108,7 +109,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 
 ### GUI
 - **Class editor for composite classes**: draw them on the canvas in local space (needs composite classes first).
-- **Light and prop editing** in the class inspector (shown read-only; edit them in the XML).
+- **Prop editing** in the class inspector (shown read-only; edit them in the XML).
 - **Door flip / door-swing manipulator.**
 - **Safari performance**: the GUI is much slower in Safari than in Chrome on lit maps (masks, clip paths and
   blend modes of the lighting overlay); profile there, maybe rasterise the lighting layer.

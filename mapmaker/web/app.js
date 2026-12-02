@@ -572,6 +572,10 @@ const ATTRS = {
   shadow_blur: { type: 'num', min: 0, max: 0.5, step: 0.01, def: '0.06' },
   shadow_distance: { type: 'num', min: 0, max: 0.5, step: 0.005, def: '0.085' },
   shadow_angle: { type: 'num', min: 0, max: 360, step: 5, def: '45', label: 'shadow_angle (°, 90 = down)' },
+  light: { type: 'bool' },
+  light_radius: { type: 'num', min: 0.5, max: 15, step: 0.5, positive: true, label: 'radius (cells)' },
+  light_color: { type: 'color', def: '#ffffff', label: 'color' },
+  light_intensity: { type: 'num', min: 0, max: 2, step: 0.05, def: '1', label: 'intensity' },
   kind: { type: 'enum', options: ['door', 'opening'], def: 'door' },
   ao_side: { type: 'enum', def: 'both' },  // options depend on the element
   floor: { type: 'mat' }, material: { type: 'mat' }, wall: { type: 'mat' },
@@ -645,6 +649,11 @@ function control(box, a, cur, onSet, o = {}) {
       row.appendChild(r);
     }
     row.appendChild(num);
+  } else if (type === 'color') {
+    head(l);
+    const c = document.createElement('input'); c.type = 'color'; c.value = shown ?? '#ffffff'; c.dataset.key = a;
+    c.onchange = () => commit(c.value.toLowerCase());
+    l.appendChild(c);
   } else if (type === 'text') {
     head(l);
     const input = document.createElement(sp.multiline ? 'textarea' : 'input');
@@ -682,6 +691,7 @@ const setter = (loc, a) => v => editEl(S.mapPath, loc, e => { v === null ? e.rem
 
 // The Shadow section. get(a) -> the attribute's value or null; set(a) -> its onSet; inherited: for an object, the
 // class's values by attribute (they show greyed until overridden); otherwise `blocksMovement` is the default of `shadow`.
+const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity'];
 const SHADOW_ATTRS = ['shadow', 'shadow_opacity', 'shadow_blur', 'shadow_distance', 'shadow_angle'];
 function shadowSection(box, get, set, inherited, blocksMovement, off) {
   sub(box, 'Shadow');
@@ -691,6 +701,26 @@ function shadowSection(box, get, set, inherited, blocksMovement, off) {
     if (off) o.disabled = off;
     else if (a !== 'shadow' && !on) o.disabled = 'Shadow is off';
     control(box, a, get(a), set(a), o);
+  }
+}
+
+// The Light section. `has`: the class has a <light> (an object can only override one); get(a) -> the value of
+// light / light_radius / light_color / light_intensity or null; set(a) -> its onSet; inherited: for an object, the
+// class's light {radius, color, intensity} (greyed until overridden). A class sets its own <light> child instead
+// (see renderClass), so its `light` checkbox adds or removes it.
+const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1' };
+function lightSection(box, has, get, set, inherited, off) {
+  sub(box, 'Light');
+  const on = (get('light') ?? 'true') === 'true' && has;
+  const o = inherited ? { inherit: has ? 'true' : 'false' } : {};
+  if (off || (inherited && !has)) o.disabled = off || 'This class has no light: tick Light in the class inspector';
+  control(box, 'light', get('light'), set('light'), o);
+  for (const a of ['light_radius', 'light_color', 'light_intensity']) {
+    const k = a.slice(6), d = (inherited?.[k] ?? LIGHT_DEFAULT[k]);
+    const p = { inherit: String(d) };
+    if (!on) p.disabled = 'Light is off';
+    if (!inherited) delete p.inherit;
+    control(box, a, get(a) ?? (inherited ? null : String(d)), set(a), inherited ? p : { ...p, def: null });
   }
 }
 
@@ -746,7 +776,7 @@ function buildInspector(box) {
     if (a === 'desc') o.label = 'desc (optional)';
     control(box, a, el.getAttribute(a), setter(loc, a), o);
   }
-  const handled = new Set([...list, ...(tag === 'obj' ? ['variant', ...SHADOW_ATTRS] : [])]);
+  const handled = new Set([...list, ...(tag === 'obj' ? ['variant', ...SHADOW_ATTRS, ...LIGHT_ATTRS] : [])]);
   const others = el.getAttributeNames().filter(a => !handled.has(a)).sort();
   sub(box, 'Other attributes');
   if (!others.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'None.'; box.appendChild(p); }
@@ -774,6 +804,7 @@ function buildInspector(box) {
       () => editSel(e => setAttrs(e, { variant: String(i) }))));
     const inh = k ? Object.fromEntries(SHADOW_ATTRS.map(a => [a, a === 'shadow' ? String(k.shadow) : String(+(+k[a]).toFixed(3))])) : {};
     shadowSection(box, a => el.getAttribute(a), a => setter(loc, a), inh, false, k ? null : `Unknown class "${id}"`);
+    lightSection(box, !!k?.light, a => el.getAttribute(a), a => setter(loc, a), k?.light ?? {}, k ? null : `Unknown class "${id}"`);
     const edit = button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
     edit.disabled = !k;
     if (!k) edit.title = `Unknown class "${id}"`;
@@ -975,6 +1006,20 @@ function renderClass(box, id) {
   }
   shadowSection(box, a => cel.getAttribute(a), a => v => set({ [a]: v }), null, cel.getAttribute('blocks_movement') === 'true');
 
+  const lel = [...cel.children].find(c => c.tagName === 'light');
+  const lightEl = c => [...c.children].find(x => x.tagName === 'light');
+  // a missing attribute shows the model's resolved value (e.g. white for no color), not the add-light defaults
+  const lget = a => (a === 'light' ? String(!!lel) : lel?.getAttribute(a.slice(6)) ?? (k.light ? String(k.light[a.slice(6)]) : null));
+  const lset = a => a === 'light'
+    ? v => editClass(id, c => {
+      if (v !== 'true') return lightEl(c)?.remove();
+      const l = c.ownerDocument.createElement('light');
+      setAttrs(l, { radius: LIGHT_DEFAULT.radius, color: LIGHT_DEFAULT.color });
+      c.appendChild(l);
+    })
+    : v => v === null && a === 'light_radius' ? (status('A light needs a radius.', true), renderPanels()) : editClass(id, c => setAttrs(lightEl(c), { [a.slice(6)]: v }));
+  lightSection(box, !!lel, lget, lset, null, null);
+
   const vs = k.sprites[0]?.variants || [];
   sub(box, `Variants (${vs.length})`);
   const grid = div(box, 'variants');
@@ -996,8 +1041,7 @@ function renderClass(box, id) {
   box.appendChild(hint);
 
   sub(box, 'Other (edit in the XML)');
-  if (!k.light && !Object.keys(k.props).length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'None.'; box.appendChild(p); }
-  if (k.light) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = `light: radius ${k.light.radius}, ${k.light.color}`; box.appendChild(p); }
+  if (!Object.keys(k.props).length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'None.'; box.appendChild(p); }
   for (const [key, val] of Object.entries(k.props)) {
     const p = document.createElement('p'); p.className = 'hint'; p.textContent = `${key}: ${val}`; box.appendChild(p);
   }
