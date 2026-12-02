@@ -12,7 +12,7 @@ import shapely
 from . import geometry
 from .export import _obj_outline
 from .model import Area, Line, Map, Obj, edge_ao_side
-from .render import _f, _pts, _region, line_widths, merge_groups, shape, wall_segments
+from .render import _f, _pts, _region, edge_of, line_widths, merge_groups, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
@@ -107,7 +107,13 @@ def occluders(m: Map, skip=None, one_sided=None):
     for lay in m.layers:
         for it in lay.items:
             if isinstance(it, Line) and it.blocks_sight:
-                segs += list(itertools.pairwise(p[:2] for p in line_widths(m, it)[0]))
+                src = edge_of(it)
+                for k, (a, b) in enumerate(itertools.pairwise(p[:2] for p in line_widths(m, it)[0])):
+                    side = edge_ao_side(it, src[k]) if one_sided is not None else "both"
+                    if one_sided is None or side == "both":
+                        segs.append((a, b))
+                    else:
+                        one_sided.append((it, side, a, b))
             elif isinstance(it, Obj) and it is not skip:
                 k = m.classes.get(it.cls)
                 if k and k.blocks_sight and (outline := _obj_outline(m, it)):
@@ -196,9 +202,18 @@ def ao_svg(m: Map) -> list[str]:
         groups.setdefault((key, side), (el, side, []))[2].append((a, b))
     pad = 3 * AO_SPREAD + AO_WIDTH
     for n, ((key, _), (el, side, segs)) in enumerate(groups.items()):
-        members = merged[key] if isinstance(key, str) else [el]
-        poly = shapely.union_all([geometry.polygon(shape(r)) for r in members])
-        region = poly if side == "inside" else shapely.box(0, 0, m.width, m.height).difference(poly)
+        if isinstance(el, Line):  # left of travel is -y in the line's frame (render's side 0): a negative offset
+            # a strip per segment on its side, minus their strips on the other side: one buffer of a folded line
+            # flips sides, and a strip alone reaches past a nearby arm of the same line
+            d = (-1 if side == "left" else 1) * (pad + 1)
+            strips = lambda d, segs=segs: shapely.union_all(
+                [shapely.LineString(s).buffer(d, single_sided=True) for s in segs]
+            )
+            region = strips(d).difference(strips(-d))
+        else:
+            members = merged[key] if isinstance(key, str) else [el]
+            poly = shapely.union_all([geometry.polygon(shape(r)) for r in members])
+            region = poly if side == "inside" else shapely.box(0, 0, m.width, m.height).difference(poly)
         path = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(region))
         # its own filter region: a full-map blur per group made many platforms very slow
         defs += f'<clipPath id="aoside{n}"><path d="{path}" clip-rule="evenodd"/></clipPath>'

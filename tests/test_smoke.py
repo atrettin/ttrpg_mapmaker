@@ -672,6 +672,39 @@ def test_ao_side(tmp_path):
     assert any("ao_side" in e for e in make(stage.format(' ao_side="sideways"', ""))[0].errors)
 
 
+def test_ao_side_line(tmp_path):
+    mp = copy_example(tmp_path).with_name("aol.map.xml")
+
+    def make(attrs, kids="", ao="0.8", pts="2,6 10,6"):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50" ao="{ao}"><include src="library.xml"/><base>'
+            f'<room floor="carpet" wall="brick" points="0,0 12,0 12,12 0,12"/></base>'
+            f'<layer id="l"><line material="curtain" width="0.1" blocks_sight="true" points="{pts}"{attrs}>{kids}</line>'
+            "</layer></map>"
+        )
+        m, r = load(mp)
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return r, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    _, base = make("", ao="0")
+    up, down = (6, 5.8), (6, 6.2)  # travelling east, screen-up is the left side
+    r, px = make("")
+    assert r.errors == [] and px(*up) < base(*up) and px(*down) < base(*down)
+    _, px = make(' ao_side="left"')
+    assert px(*up) < base(*up) and px(*down) == base(*down)
+    _, px = make(' ao_side="right"')
+    assert px(*up) == base(*up) and px(*down) < base(*down)
+    assert any("ao_side" in e for e in make(' ao_side="inside"')[0].errors)
+    assert any("ao_side" in e for e in make(' ao_side="left"', '<edge i="0" ao_side="outside"/>')[0].errors)
+    # folded back 1 cell below itself: "right" shades the gap between the arms, never above the top arm
+    fold = "2,6 10,6 10,7 2,7"
+    _, base = make("", ao="0", pts=fold)
+    _, px = make(' ao_side="right"', pts=fold)
+    assert px(6, 6.5) < base(6, 6.5) and px(6, 5.8) == base(6, 5.8)
+    _, px = make(' ao_side="right"', '<edge i="0" ao_side="left"/>', pts=fold)  # segment 0's own override
+    assert px(6, 5.8) < base(6, 5.8)
+
+
 def test_drop_shadow(tmp_path):
     mp = copy_example(tmp_path)
     lib = mp.parent / "library.xml"

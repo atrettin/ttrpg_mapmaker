@@ -148,6 +148,7 @@ class Edge:
 
 
 AO_SIDES = ("both", "outside", "inside")  # which side of a room/hole outline its walls cast ambient occlusion on
+LINE_AO_SIDES = ("both", "left", "right")  # the same for a blocks_sight line, relative to its direction of travel
 
 
 # attributes an <edge> may carry, per parent element
@@ -230,6 +231,7 @@ class Line:
     fade: bool = False  # the two end caps fade out softly instead of ending square
     edge_props: dict[int, Edge] = field(default_factory=dict)
     blocks_sight: bool = False  # the centre line casts shadows and exports as line of sight (a curtain)
+    ao_side: str = "both"  # see LINE_AO_SIDES
 
 
 @dataclass
@@ -615,10 +617,10 @@ def load(path: str | Path) -> tuple[Map, Report]:
     def surface(el):
         return need_mat(el, "surface", True) if el.get("surface") else el.get("surface")
 
-    def ao_side(el):
+    def ao_side(el, allowed=AO_SIDES):
         v = el.get("ao_side", "both")
-        if v not in AO_SIDES:
-            ctx.err(el, f"'ao_side' must be one of {', '.join(AO_SIDES)}, got {v!r}")
+        if v not in allowed:
+            ctx.err(el, f"'ao_side' must be one of {', '.join(allowed)}, got {v!r}")
             return "both"
         return v
 
@@ -654,7 +656,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 continue
             if i in out:
                 ctx.err(e, f'duplicate <edge i="{i}">')
-            if "ao_side" in e.attrib and el.tag not in ("room", "hole"):
+            if "ao_side" in e.attrib and el.tag not in ("room", "hole", "line"):
                 ctx.err(e, f"attribute(s) ['ao_side'] not allowed on an <edge> of a <{el.tag}>")
             mats = {a: (need_mat(e, a) if e.get(a) else "") for a in EDGE_ATTRS[el.tag] if a in e.attrib}
             out[i] = Edge(
@@ -663,7 +665,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 mats.get("surface"),
                 mats.get("material") or None,  # a line edge always has a material
                 e.get("desc", ""),
-                ao_side(e) if "ao_side" in e.attrib else None,
+                ao_side(e, LINE_AO_SIDES if el.tag == "line" else AO_SIDES) if "ao_side" in e.attrib else None,
             )
         return out
 
@@ -765,6 +767,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         )
                     )
                 elif c.tag == "line":
+                    if "ao_side" in c.attrib and not ctx.bool(c, "blocks_sight"):
+                        ctx.warn(c, "'ao_side' has no effect without blocks_sight=\"true\"")
                     width = ctx.num(c, "width", 0.0) or None
                     if width is not None and width < 0:
                         ctx.err(c, f"'width' must be positive, got {c.get('width')!r}")
@@ -782,6 +786,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             ctx.bool(c, "fade"),
                             edge_children(c),
                             ctx.bool(c, "blocks_sight"),
+                            ao_side(c, LINE_AO_SIDES),
                         )
                     )
                 elif c.tag == "obj":
@@ -854,7 +859,7 @@ def edge_wall(el: Room | Hole, i: int) -> str | None:
     return el.wall if e is None or e.wall is None else e.wall
 
 
-def edge_ao_side(el: Room | Hole, i: int) -> str:
+def edge_ao_side(el: Room | Hole | Line, i: int) -> str:
     """Which side of its outline edge i casts ambient occlusion on: its <edge ao_side>, else the element's."""
     e = el.edge_props.get(i)
     return el.ao_side if e is None or e.ao_side is None else e.ao_side

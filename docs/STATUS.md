@@ -46,7 +46,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
 - Ambient occlusion: `ao="0.4"` on `<map>` (0 to 1, default 0 = off) darkens room floors (and lit ground) near walls, closed doors and
   `blocks_sight` objects, more in corners and narrow gaps; baked into the PNG and `.dd2vtt` image, independent of `ambient`.
-  `ao_side="outside"|"inside"` on a room, hole or `<edge>` casts it on one side of that outline only (a raised stage shades the hall, not itself; a merge group uses its union; GUI: ao_side select).
+  `ao_side="outside"|"inside"` on a room, hole or `<edge>` casts it on one side of that outline only (a raised stage shades the hall, not itself; a merge group uses its union; GUI: ao_side select). A `blocks_sight` line (or its `<edge>`) takes `ao_side="left|right"` (of travel, as `edges`): its shading is clipped to strips on that side of its segments; per-edge works on smooth lines too.
   Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the sidebar's Lighting
   section (below Background) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
 - Furniture drop shadows: `<class shadow="true|false">`, default `blocks_movement`: a soft offset shadow
@@ -125,6 +125,8 @@ Simplifications that work for now; revisit if they cause trouble.
   overlap each other or cross the room's outline between vertices ([model.py](../mapmaker/model.py)).
 - Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
   ([render.py](../mapmaker/render.py)).
+- A line with `ao_side` clips its AO to strips 2.5 cells wide beside each segment; where a line folds back closer than that
+  with mixed left/right segments, one side's shading can reach the other arm.
 - A hole cuts only its own room's floor: in a merge group, another room's floor still shows through it.
 - Nested floors sort by containment depth per room: if a merge group's earlier room lies inside another room and a
   later one doesn't, the two swap where they overlap. Sort whole groups if that ever matters.
