@@ -93,10 +93,12 @@ export const manipulators = {
       const pts = parsePts(el.getAttribute('points'));
       const closed = el.tagName !== 'line';
       const hs = pts.map(([x, y], i) => ({ id: `v${i}`, x, y }));
-      const n = closed ? pts.length : pts.length - 1;
-      for (let i = 0; i < n; i++) {  // midpoints: drag to insert a vertex
+      const n = closed ? pts.length : pts.length - 1, c = curvedOf(el);
+      const { pts: cv, src } = smoothEdges(pts, closed, c);
+      for (let i = 0; i < n; i++) {  // midpoints (on the curve, for a curved edge): drag to insert a vertex
         const [a, b] = [pts[i], pts[(i + 1) % pts.length]];
-        hs.push({ id: `m${i}`, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, minor: true });
+        const mid = (c[i] && cv[src.indexOf(i) + 4]) || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];  // t = 0.5 of n = 8 (a 2-point room isn't smoothed)
+        hs.push({ id: `m${i}`, x: mid[0], y: mid[1], minor: true });
       }
       return hs;
     },
