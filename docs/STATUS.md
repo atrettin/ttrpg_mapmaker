@@ -45,11 +45,13 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
+- Map inspector: with nothing selected the right-hand Inspector shows the map's name, width/height (cells),
+  background and lighting settings.
 - Ambient occlusion: `ao="0.4"` on `<map>` (0 to 1, default 0 = off) darkens room floors (and lit ground) near walls, closed doors and
   `blocks_sight` objects, more in corners and narrow gaps; baked into the PNG and `.dd2vtt` image, independent of `ambient`.
   `ao_side="outside"|"inside"` on a room, hole or `<edge>` casts it on one side of that outline only (a raised stage shades the hall, not itself; a merge group uses its union; GUI: ao_side select). A `blocks_sight` line (or its `<edge>`) takes `ao_side="left|right"` (of travel, as `edges`): its shading is clipped to strips on that side of its segments; per-edge works on smooth lines too.
-  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the sidebar's Lighting
-  section (below Background) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
+  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the Inspector's Lighting
+  section (shown with nothing selected) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
 - Furniture drop shadows: `<class shadow="true|false">`, default `blocks_movement`: a soft offset shadow
   in map space (an SVG filter), baked into PNG and `.dd2vtt`.
 

@@ -442,6 +442,10 @@ function renderPanels() {
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
+  $('#map-name').value = doc.documentElement.getAttribute('name') ?? '';
+  $('#map-width').value = doc.documentElement.getAttribute('width') ?? '';
+  $('#map-height').value = doc.documentElement.getAttribute('height') ?? '';
+  $('#map-ppc').value = doc.documentElement.getAttribute('ppc') ?? '';
   for (const [a, d] of MAP_SLIDERS) {
     $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
     $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
@@ -534,8 +538,9 @@ function renderInspector() {
   const box = $('#inspector');
   box.replaceChildren();
   const el = S.sel && elAt(S.sel.idx);
+  $('#map-props').hidden = !!(el || S.selClass);
   if (!el && S.selClass) return renderClass(box, S.selClass);
-  if (!el) { box.innerHTML = '<p class="hint">Nothing selected. Click an element with the Select tool, or a class.</p>'; return; }
+  if (!el) { box.innerHTML = '<p class="hint">Map settings. Select an element or a class to inspect it.</p>'; return; }
   if (S.sel.edge != null) return renderEdge(box, el, S.sel.edge);
   const h = document.createElement('h3');
   h.textContent = `<${el.tagName}>`;
@@ -1242,6 +1247,14 @@ $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
 $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 $('#bg-lit').onchange = e => bgEdit({ lit: e.target.checked ? 'true' : null });
 $('#bg-ambient').onchange = e => bgEdit({ ambient: e.target.value });
+$('#map-name').onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { name: e.target.value || null }));
+for (const a of ['width', 'height', 'ppc']) {
+  $(`#map-${a}`).onchange = e => {
+    const v = +e.target.value, max = a === 'ppc' ? 1000 : Infinity;  // a huge ppc makes the PNG export hang
+    if (!(v >= 1 && v <= max)) { renderPanels(); return status(`Must be a number from 1${a === 'ppc' ? ' to 1000' : ''}.`, true); }
+    edit(S.mapPath, doc => setAttrs(doc.documentElement, { [a]: String(a === 'ppc' ? Math.round(v) : v) }));
+  };
+}
 for (const [a, d] of MAP_SLIDERS) {  // the default value removes the attribute
   $(`#map-${a}`).oninput = e => { $(`#map-${a}-val`).value = (+e.target.value).toFixed(2); };
   $(`#map-${a}`).onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { [a]: +e.target.value === +d ? null : e.target.value }));
