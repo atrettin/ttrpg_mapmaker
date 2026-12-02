@@ -41,6 +41,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   in the GUI renumbers `<edge>` and `edges=`.
 - `<line blocks_sight="true">`: the line's centre line (as drawn, smoothing included) casts shadows and exports in
   `objects_line_of_sight` (a stage curtain); GUI checkbox in the line inspector.
+- Layer `light_visible` (default: follows `visible`): objects on a hidden layer emit no light unless `light_visible="true"`; 💡 button in the layers panel. A hidden layer's objects still cast shadows and block sight.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
   `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); abyss holes stay dark, a walled hole on lit ground is lit at the background's ambient (a courtyard). `ambient` on a `<hole>` (inspector slider, inherits the room's) overrides that, and applies to everything drawn over the hole (stairs; also a bridge, trade-off); `ambient` on a `<line>` overrides whatever lies beneath its band (slider, "floor's" = beneath). `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
@@ -102,6 +103,9 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Hex grid.**
 
 ### Rendering and export
+- **Sight and shadows on hidden layers** (open question): objects and `blocks_sight` lines on a hidden layer still
+  block sight and cast light shadows (render and `.dd2vtt`). Should they follow the layer's visibility, perhaps via a
+  separate layer attribute like `light_visible`? Undecided; behaviour unchanged for now.
 - **AO opt-out per line/area**: with `ao` > 0 every line and area is shaded; water or glowing paths may want an
   attribute to stay unshaded.
 - **Faster AO on lines/areas**: each extra AO `<use>` re-blurs the whole map; give each run its own blur filter

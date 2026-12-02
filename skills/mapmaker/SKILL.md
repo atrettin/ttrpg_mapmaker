@@ -48,7 +48,7 @@ project/
     </room>
     <door kind="door" from="21,8" to="21,10"/>                       <!-- kind: door | opening -->
   </base>
-  <layer id="furniture" name="Furniture" visible="true" locked="false">   <!-- drawn in document order -->
+  <layer id="furniture" name="Furniture" visible="true" locked="false">   <!-- drawn in document order; a hidden layer emits no light unless light_visible="true" -->
     <obj class="chair" x="6.5" y="6.5" rot="180"/>
     <area material="rug" points="24,8 28,8 28,12 24,12" surface="tassel" edges="1,3"/>  <!-- 2D-tiled polygon; optional edge strip -->
     <area material="grass" points="2,12 8,12 8,16 2,16" blend="0.5"/>  <!-- soft edge 0.5 cells wide (terrain) -->
@@ -139,7 +139,7 @@ Library definitions:
   `<edge i>` children and `edges=` so they stay on the same segments.**
 - **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
   all. A `<room ambient>` sets its own floor's level (a bright lobby on a dark night), `<background ambient>` the
-  level outside the rooms and in room holes; both default to the map's. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings. Walls, closed doors,
+  level outside the rooms and in room holes; both default to the map's. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings, unless its layer's light is off (`<layer light_visible>`, default = `visible`; a hidden layer still casts shadows). Walls, closed doors,
   `blocks_sight` objects (their first sprite's rectangle) and `<line blocks_sight="true">` (its centre line, e.g. a
   curtain) cast shadows; openings let light through; an object
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an

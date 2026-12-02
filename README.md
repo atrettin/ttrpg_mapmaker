@@ -65,6 +65,7 @@ Drag empty space or use the middle mouse button to pan. Pinch or Ctrl/Cmd+wheel 
 position step (1, 1/2, 1/4 or 1/8 cell, or off).
 
 Tools for a hidden or locked layer are greyed out; the tooltip says why.
+Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer>`; by default lights follow the eye, so a hidden layer's lights are off, though it still casts shadows).
 
 ### Editing shapes
 

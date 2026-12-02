@@ -122,9 +122,15 @@ def occluders(m: Map, skip=None, one_sided=None):
 
 
 def lights(m: Map):
-    """(obj, radius, color, intensity) for every object with a light (hidden layers too: the light is the object's
-    property, not its picture)."""
-    return [(it, *lt) for lay in m.layers for it in lay.items if isinstance(it, Obj) and (lt := effective_light(m, it))]
+    """(obj, radius, color, intensity) for every object with a light (not on layers whose light is off: a hidden
+    layer's, unless it sets light_visible)."""
+    return [
+        (it, *lt)
+        for lay in m.layers
+        if lay.light_visible
+        for it in lay.items
+        if isinstance(it, Obj) and (lt := effective_light(m, it))
+    ]
 
 
 def line_outline(m: Map, ln: Line, exact: bool = False):

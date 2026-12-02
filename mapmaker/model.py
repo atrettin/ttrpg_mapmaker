@@ -284,6 +284,7 @@ class Layer:
     locked: bool
     gm: bool
     items: list
+    light_visible: bool = True  # objects on the layer emit light; defaults to `visible`
 
 
 @dataclass
@@ -836,14 +837,16 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     ctx.warn(c, "unknown element, ignored")
         elif el.tag == "layer":
             claim(el)
+            visible = ctx.bool(el, "visible", True)
             lay = Layer(
                 idx[el],
                 el.get("id", ""),
                 el.get("name", el.get("id", "")),
-                ctx.bool(el, "visible", True),
+                visible,
                 ctx.bool(el, "locked"),
                 ctx.bool(el, "gm"),
                 [],
+                ctx.bool(el, "light_visible", visible),
             )
             for c in el:
                 if not isinstance(c.tag, str):

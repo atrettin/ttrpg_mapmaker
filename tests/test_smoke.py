@@ -965,3 +965,24 @@ def test_light_bad_values(tmp_path):
     assert "light=" in msgs and "'color'" in msgs and "'intensity'" in msgs
     edit(mp, 'light="true"', 'light_radius="-1"')
     assert any("'light_radius'" in e for e in load(mp)[1].errors)
+
+
+def test_layer_light_visible(tmp_path):
+    from mapmaker.lighting import lights
+
+    mp = copy_example(tmp_path)
+    edit(mp, "</map>", '<layer id="tl" name="TL"><obj class="lamp" x="9" y="9"/></layer></map>')
+    base = '<layer id="tl"'
+    for attrs, on in [
+        ("", 1),
+        (' visible="false"', 0),
+        (' visible="false" light_visible="true"', 1),
+        (' light_visible="false"', 0),
+    ]:
+        edit(mp, base, base + attrs)
+        m, r = load(mp)
+        n_tl = sum((it.x, it.y) == (9, 9) for it, *_ in lights(m))
+        assert r.errors == [] and n_tl == on and len(to_dd2vtt(m)["lights"]) == len(lights(m)), attrs
+        edit(mp, base + attrs, base)
+    edit(mp, base, base + ' light_visible="maybe"')
+    assert load(mp)[1].errors

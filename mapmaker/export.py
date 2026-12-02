@@ -6,7 +6,7 @@ import base64
 import json
 import math
 
-from .model import Line, Map, Obj, effective_light
+from .model import Line, Map, Obj
 from .render import line_widths, render_png, wall_segments
 
 xy = lambda p: {"x": round(p[0], 4), "y": round(p[1], 4)}
@@ -28,6 +28,8 @@ def _obj_outline(m: Map, o: Obj):
 
 
 def to_dd2vtt(m: Map) -> dict:
+    from .lighting import lights as light_sources  # here: lighting imports _obj_outline from this module
+
     walls = [[xy(a), xy(b)] for _, a, b, *_ in wall_segments(m)]
     portals = []
     for d in m.doors:
@@ -43,7 +45,7 @@ def to_dd2vtt(m: Map) -> dict:
                 "freestanding": False,
             }
         )
-    obj_los, lights = [], []
+    obj_los = []
     for lay in m.layers:
         for it in lay.items:
             if isinstance(it, Line) and it.blocks_sight:
@@ -53,17 +55,10 @@ def to_dd2vtt(m: Map) -> dict:
             k = m.classes[it.cls]
             if k.blocks_sight and (outline := _obj_outline(m, it)):
                 obj_los.append([xy(p) for p in outline])
-            if lt := effective_light(m, it):
-                radius, color, intensity = lt
-                lights.append(
-                    {
-                        "position": xy((it.x, it.y)),
-                        "range": radius,
-                        "intensity": intensity,
-                        "color": "ff" + color.lstrip("#").lower(),
-                        "shadows": True,
-                    }
-                )
+    lights = [
+        {"position": xy((o.x, o.y)), "range": r, "intensity": i, "color": "ff" + c.lstrip("#").lower(), "shadows": True}
+        for o, r, c, i in light_sources(m)
+    ]
     return {
         "format": 0.3,
         "resolution": {

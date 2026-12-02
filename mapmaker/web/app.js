@@ -417,6 +417,13 @@ function renderPanels() {
       const loc = locator(el);
       btn('👁', 'Show/hide', el.getAttribute('visible') !== 'false',
         () => editEl(S.mapPath, loc, l => setAttrs(l, { visible: l.getAttribute('visible') === 'false' ? null : 'false' })));
+      btn('💡', 'Lights on/off (default: follow visibility)',
+        (el.getAttribute('light_visible') ?? el.getAttribute('visible')) !== 'false',
+        () => editEl(S.mapPath, loc, l => {
+          const vis = l.getAttribute('visible') !== 'false';
+          const on = (l.getAttribute('light_visible') ?? String(vis)) !== 'false';
+          setAttrs(l, { light_visible: !on === vis ? null : String(!on) });  // new value !on; drop it when it is the default
+        }));
       lockBtn(btn, el);
       btn('↑', 'Move up (drawn later)', true, () => editEl(S.mapPath, loc, l => {
         let n = l.nextElementSibling; while (n && n.tagName !== 'layer') n = n.nextElementSibling;
