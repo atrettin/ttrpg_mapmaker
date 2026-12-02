@@ -95,3 +95,10 @@ ul { list-style: none; margin: 0; padding: 0; }
     grid-template-areas: "top" "stage" "left" "right" "status"; }
 }
 #overlay [data-edge] { pointer-events: stroke; cursor: pointer; }
+/* typed inspector controls: slider + fixed-width number, so a changing value never resizes the slider */
+#inspector .ctl { display: flex; align-items: center; gap: 4px; }
+#inspector .ctl input[type=range] { flex: 1; min-width: 0; padding: 0; }
+#inspector .ctl input[type=number] { flex: none; width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
+#inspector .unset input[type=range], #inspector label.check.unset { opacity: .55; }  /* inherited from the class / map */
+#inspector label.check span, #inspector label span button.inline { margin-left: 4px; }
+#inspector label.check button.inline { font-size: 10px; padding: 0 4px; margin-left: auto; }

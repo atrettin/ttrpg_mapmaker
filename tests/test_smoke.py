@@ -1,3 +1,4 @@
+import base64
 import json
 import math
 import re
@@ -764,3 +765,55 @@ def test_smooth_uneven_edges_do_not_overshoot():
     curve = smooth(pts, False, curved=[True] * 5 + [False])
     chord = shapely.LineString([pts[3], pts[4]])  # the 0.8-long edge after the 6-long one bulged ~0.26 off its chord
     assert max(chord.distance(shapely.Point(p)) for p in curve[24:32]) < 0.12
+
+
+def test_drop_shadow_params(tmp_path):
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    svg = lambda: render_svg(load(mp)[0], lambda p: p.name)
+    filters = lambda s: re.findall(
+        r'<filter id="(drop[^"]*)".*?dx="([^"]+)" dy="([^"]+)" stdDeviation="([^"]+)".*?flood-opacity="([^"]+)"', s
+    )
+    # defaults reproduce the old fixed look
+    assert filters(svg()) == [("drop", "0.06", "0.06", "0.06", "0.5")]
+    # class params: angle 90 = straight down, distance 0.2
+    edit(
+        lib,
+        '<class id="chair" blocks_movement="true"',
+        '<class id="chair" shadow_angle="90" shadow_distance="0.2" shadow_opacity="0.8" shadow_blur="0.1" blocks_movement="true"',
+    )
+    s = svg()
+    ids = {f[0]: f[1:] for f in filters(s)}
+    assert len(ids) == 2 and ("0", "0.2", "0.1", "0.8") in ids.values()  # chair look + the screen's default look
+    # an obj override wins and gets its own filter; the same override twice shares one
+    txt = re.sub(r'(<obj [^>]*class="chair")', r'\1 shadow_angle="0" shadow_opacity="0.3"', mp.read_text(), count=2)
+    assert txt.count('shadow_angle="0"') == 2
+    mp.write_text(txt)
+    s = svg()
+    assert len(filters(s)) == 3 and any(f[1:] == ("0.2", "0", "0.1", "0.3") for f in filters(s))
+    for fid, *_ in filters(s):
+        assert s.count(f'<filter id="{fid}"') == 1
+    # instance shadow="false" turns it off
+    mp.write_text(mp.read_text().replace('shadow_angle="0"', 'shadow="false" shadow_angle="0"', 1))
+    assert svg().count('filter="url(#drop') == s.count('filter="url(#drop') - 1
+
+
+def test_check_rejects_bad_shadow_values(tmp_path):
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    edit(
+        lib,
+        '<class id="chair" blocks_movement="true"',
+        '<class id="chair" shadow_opacity="1.5" shadow_blur="-1" shadow_distance="inf" blocks_movement="true"',
+    )
+    mp.write_text(mp.read_text().replace("<obj ", '<obj shadow_angle="x" ', 1))
+    errs = load(mp)[1].errors
+    assert sum("shadow_" in e for e in errs) == 4
+
+
+def test_dd2vtt_image_has_no_drop_shadow(tmp_path):
+    m = load(copy_example(tmp_path))[0]
+    assert render_png(m, lighting=False) != render_png(m, lighting=False, shadows=False)
+    assert "drop" not in render_svg(m, lambda p: p.name, shadows=False)
+    img = Image.open(BytesIO(base64.b64decode(to_dd2vtt(m)["image"])))
+    assert img.tobytes() == Image.open(BytesIO(render_png(m, lighting=False, shadows=False))).tobytes()

@@ -536,8 +536,134 @@ function field(parent, label, value, onChange, multiline = false) {
   return l;
 }
 
-// attributes where an empty value means "none", unlike a missing one (default surface / all edges)
-const EMPTY_MEANS_NONE = { surface: 'use default', edges: 'all edges' };
+// ---------- typed inspector controls ----------
+// One table: attribute name -> how it is edited. type: bool | num | enum | mat | class | text.
+// num with min+max = slider + number field (the field alone has no range); def = the value when the attribute is
+// absent (setting a control to it removes the attribute, unless the caller passes `inherit`); `clear` (text) =
+// label of a button that removes an attribute whose empty value means "none"; `unset`/`none` (mat, enum) = labels
+// of the "remove the attribute" and "empty value" options.
+const ATTRS = {
+  flip: { type: 'bool', def: 'false', label: 'flip (F)' }, smooth: { type: 'bool', def: 'false', label: 'smooth (C)' },
+  fade: { type: 'bool', def: 'false', label: 'fade ends' },
+  blocks_sight: { type: 'bool', def: 'false' }, blocks_movement: { type: 'bool', def: 'false' }, shadow: { type: 'bool' },
+  ambient: { type: 'num', min: 0, max: 1, step: 0.05 },
+  blend: { type: 'num', min: 0, max: 3, step: 0.05, def: '0' },
+  width: { type: 'num', min: 0.05, max: 4, step: 0.05, positive: true },
+  rot: { type: 'num', min: 0, max: 360, step: 5, def: '0' },
+  scale: { type: 'num', min: 0.1, max: 4, step: 0.05, def: '1', positive: true },
+  size: { type: 'num', min: 0.1, max: 3, step: 0.05, positive: true },
+  x: { type: 'num' }, y: { type: 'num' },
+  shadow_opacity: { type: 'num', min: 0, max: 1, step: 0.05, def: '0.5' },
+  shadow_blur: { type: 'num', min: 0, max: 0.5, step: 0.01, def: '0.06' },
+  shadow_distance: { type: 'num', min: 0, max: 0.5, step: 0.005, def: '0.085' },
+  shadow_angle: { type: 'num', min: 0, max: 360, step: 5, def: '45', label: 'shadow_angle (°, 90 = down)' },
+  kind: { type: 'enum', options: ['door', 'opening'], def: 'door' },
+  ao_side: { type: 'enum', def: 'both' },  // options depend on the element
+  floor: { type: 'mat' }, material: { type: 'mat' }, wall: { type: 'mat' },
+  surface: { type: 'mat', none: 'none', unset: 'default' },
+  class: { type: 'class' },
+  desc: { type: 'text', multiline: true },
+  edges: { type: 'text', clear: 'all edges' },
+};
+// Which attributes each element's inspector offers even when absent (present ones always show, in file order).
+const SHOWN = {
+  room: ['floor', 'wall', 'surface', 'ambient', 'blend', 'flip', 'smooth', 'ao_side', 'desc'],
+  hole: ['wall', 'surface', 'smooth', 'ao_side', 'desc'],
+  area: ['material', 'surface', 'blend', 'smooth', 'desc'],
+  line: ['material', 'width', 'surface', 'flip', 'smooth', 'fade', 'blocks_sight', 'ao_side', 'desc'],
+  door: ['kind', 'desc'],
+  obj: ['class', 'x', 'y', 'rot', 'scale', 'flip', 'desc'],
+  label: ['x', 'y', 'text', 'size'],
+};
+const UNSET = '\u0000unset';
+const sameVal = (a, b) => (a === b) || (a !== '' && b !== '' && Math.abs(+a - +b) < 1e-3);
+
+// The widget: control(box, attribute, current value (string or null = absent), onSet(string | null), overrides).
+// `inherit` (string) = the value an absent attribute takes from elsewhere (an object's class): the control shows
+// it greyed, writes whatever it is set to, and a reset button removes the attribute again.
+function control(box, a, cur, onSet, o = {}) {
+  const sp = { ...ATTRS[a], ...o }, type = sp.type || 'text', label = sp.label ?? a;
+  const def = sp.def ?? null, shown = cur ?? sp.inherit ?? def;
+  const commit = v => onSet(sp.inherit == null && !sp.unset && def !== null && sameVal(v, def) ? null : v);  // with an `unset` option, only it removes
+  const resettable = cur !== null && (sp.inherit != null || (def !== null && type !== 'bool'));
+  const head = parent => {  // label text, plus the reset button
+    parent.innerHTML = '<span></span>';
+    parent.firstChild.append(label);
+    if (resettable) {
+      const r = button(parent.firstChild, '↺', ev => { ev.preventDefault(); onSet(null); });
+      r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : `Reset to the default (${def})`;
+    }
+    parent.title = sp.tip || '';
+    return parent;
+  };
+  const l = document.createElement('label');
+  if (type === 'bool') {
+    l.className = 'check';
+    const c = document.createElement('input'); c.type = 'checkbox'; c.checked = shown === 'true';
+    c.onchange = () => commit(String(c.checked));
+    l.append(c, ` ${label}`);
+    if (resettable) {
+      const r = button(l, '↺', ev => { ev.preventDefault(); onSet(null); });
+      r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : 'Reset to the default';
+    }
+    l.classList.toggle('unset', cur === null && sp.inherit != null);
+  } else if (type === 'num') {
+    head(l);
+    const row = div(l, 'ctl'), ranged = sp.min != null && sp.max != null;
+    const num = document.createElement('input'); num.type = 'number'; num.step = 'any';
+    num.value = shown ?? ''; num.placeholder = shown ?? '';
+    num.onchange = () => {
+      if (num.value === '') return onSet(null);
+      if (!isFinite(+num.value) || (sp.positive && !(+num.value > 0))) { status(`${a} must be a ${sp.positive ? 'positive ' : ''}number.`, true); return renderPanels(); }
+      commit(String(+num.value));
+    };
+    if (ranged) {  // moving it only shows the value; releasing commits (one edit, not one per input event)
+      const r = document.createElement('input'); r.type = 'range';
+      r.min = sp.min; r.max = sp.max; r.step = sp.step; r.value = shown ?? sp.min;
+      r.oninput = () => { num.value = r.value; };
+      r.onchange = () => commit(String(+r.value));
+      row.appendChild(r);
+    }
+    row.appendChild(num);
+    row.classList.toggle('unset', cur === null && sp.inherit != null);
+  } else if (type === 'text') {
+    head(l);
+    const input = document.createElement(sp.multiline ? 'textarea' : 'input');
+    input.value = cur ?? '';
+    input.onchange = () => onSet(input.value === '' && !sp.clear ? null : input.value);  // `clear`: "" is a value
+    l.appendChild(input);
+    if (sp.clear && cur !== null) {
+      const x = button(l.firstChild, `× ${sp.clear}`, ev => { ev.preventDefault(); onSet(null); });
+      x.className = 'inline'; x.title = `Remove ${a}`;
+    }
+  } else {  // enum, mat, class: a dropdown
+    head(l);
+    const opts = type === 'mat' ? Object.keys(S.info.materials) : type === 'class' ? Object.keys(S.info.classes) : sp.options;
+    const sel = document.createElement('select');
+    if (sp.unset) sel.add(new Option(sp.unset, UNSET));
+    if (sp.none) sel.add(new Option(sp.none, ''));
+    for (const v of opts) sel.add(new Option(v, v));
+    const cv = cur === null ? (sp.unset ? UNSET : shown ?? '') : cur;
+    if (![...sel.options].some(x => x.value === cv)) sel.add(new Option(cv, cv));
+    sel.value = cv;
+    sel.onchange = () => (sel.value === UNSET ? onSet(null) : commit(sel.value));
+    l.appendChild(sel);
+  }
+  box.appendChild(l);
+  return l;
+}
+// Write (null: remove) attribute `a` of the inspected element.
+const setter = (loc, a) => v => editEl(S.mapPath, loc, e => { v === null ? e.removeAttribute(a) : e.setAttribute(a, v); });
+
+// The Shadow section. get(a) -> the attribute's value or null; set(a) -> its onSet; inherited: for an object, the
+// class's values by attribute (they show greyed until overridden); otherwise `blocksMovement` is the default of `shadow`.
+const SHADOW_ATTRS = ['shadow', 'shadow_opacity', 'shadow_blur', 'shadow_distance', 'shadow_angle'];
+function shadowSection(box, get, set, inherited, blocksMovement) {
+  sub(box, 'Shadow');
+  for (const a of SHADOW_ATTRS) {
+    control(box, a, get(a), set(a), inherited ? { inherit: inherited[a] } : a === 'shadow' ? { def: String(blocksMovement) } : {});
+  }
+}
 
 function renderInspector() {
   const box = $('#inspector');
@@ -551,28 +677,20 @@ function renderInspector() {
   h.textContent = `<${el.tagName}>`;
   box.appendChild(h);
   const loc = locator(el);
-  for (const a of el.getAttributeNames()) {
-    if (a === 'ao_side' && aoSides(el)) continue;  // has its select below
-    const none = EMPTY_MEANS_NONE[a] ?? (el.tagName === 'hole' && a === 'wall' && "room's wall");  // wall="" = abyss
-    if (none) {
-      const l = field(box, `${a} (empty = none)`, el.getAttribute(a), v => editEl(S.mapPath, loc, e => e.setAttribute(a, v)));
-      const x = button(l.firstChild, `× ${none}`, ev => {
-        ev.preventDefault(); editEl(S.mapPath, loc, e => setAttrs(e, { [a]: null }));
-      });
-      x.className = 'inline'; x.title = `Remove ${a}`;
-      continue;
-    }
-    field(box, a, el.getAttribute(a), v => editEl(S.mapPath, loc, e => setAttrs(e, { [a]: v })), a === 'desc');
+  const sides = aoSides(el), tag = el.tagName;
+  const shown = (SHOWN[tag] || []).filter(a => a !== 'ao_side' || sides);
+  for (const a of [...el.getAttributeNames(), ...shown.filter(a => !el.hasAttribute(a))]) {
+    if (a === 'variant' && (S.info.classes[el.getAttribute('class')]?.sprites[0]?.variants.length ?? 0) > 1) continue;  // the picker below
+    if (tag === 'obj' && SHADOW_ATTRS.includes(a)) continue;  // the Shadow section below
+    const o = {};
+    if (a === 'ao_side') Object.assign(o, sides ? { options: sides, tip: 'Which side it darkens (ambient occlusion): a raised stage is "outside"; left/right on a line is relative to its direction of travel' } : { type: 'text' });
+    if (a === 'ambient') o.inherit = mapDoc().documentElement.getAttribute('ambient') ?? '1';
+    if (a === 'wall' && tag === 'hole') Object.assign(o, { none: 'abyss (no wall)', unset: "room's wall" });
+    if (a === 'wall' && tag === 'room') o.unset = 'no wall';  // a room without walls has no wall attribute
+    if (a === 'desc' && !el.hasAttribute('desc')) o.label = 'desc (optional)';
+    if (!ATTRS[a]) o.type = 'text';
+    control(box, a, el.getAttribute(a), setter(loc, a), o);
   }
-  if (aoSides(el)) {  // which side of the outline its walls cast AO on
-    const own = el.getAttribute('ao_side');
-    aoSideSelect(box, aoSides(el), own ?? 'both', null, v => editEl(S.mapPath, loc, e => setAttrs(e, { ao_side: v === 'both' ? null : v })));
-  }
-  if (el.tagName === 'room' && !el.hasAttribute('ambient')) {  // light level away from lights; the map's if unset
-    field(box, `ambient (0–1, empty = map's ${mapDoc().documentElement.getAttribute('ambient') ?? '1'})`, '',
-      v => editEl(S.mapPath, loc, e => setAttrs(e, { ambient: v })));
-  }
-  if (!el.hasAttribute('desc')) field(box, 'desc (optional)', '', v => editEl(S.mapPath, loc, e => setAttrs(e, { desc: v })), true);
   field(box, 'add attribute (name=value)', '', v => {
     const m = v.match(/^\s*([A-Za-z_][\w.-]*)\s*=\s*(.*)$/);
     if (m) editEl(S.mapPath, loc, e => e.setAttribute(m[1], m[2]));  // name= sets it empty (wall="" on a hole)
@@ -588,16 +706,6 @@ function renderInspector() {
     p.textContent = 'Click an edge (or the middle handle of one) to edit just that edge.';
     box.appendChild(p);
   }
-  if (['room', 'line', 'obj'].includes(el.tagName)) button(box, 'Flip side (F)', flipSelected);
-  if (['room', 'hole', 'area', 'line'].includes(el.tagName)) {
-    button(box, 'Smooth (C)', smoothSelected).classList.toggle('active', el.getAttribute('smooth') === 'true');
-  }
-  if (el.tagName === 'line') {
-    button(box, 'Fade ends', () => editSel(e => setAttrs(e, { fade: e.getAttribute('fade') === 'true' ? null : 'true' })))
-      .classList.toggle('active', el.getAttribute('fade') === 'true');
-    checkbox(box, ' blocks_sight', el.getAttribute('blocks_sight') === 'true',
-      on => editSel(e => setAttrs(e, { blocks_sight: on ? 'true' : null })));
-  }
   if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
     const vs = k?.sprites[0]?.variants || [];
@@ -610,6 +718,8 @@ function renderInspector() {
       vs.forEach((src, i) => thumb(grid, src, `variant ${i}`, String(i) === pin,
         () => editSel(e => setAttrs(e, { variant: String(i) }))));
     }
+    if (k) shadowSection(box, a => el.getAttribute(a), a => setter(loc, a),
+      Object.fromEntries(SHADOW_ATTRS.map(a => [a, a === 'shadow' ? String(k.shadow) : String(+(+k[a]).toFixed(3))])));
     if (k) button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
     else sub(box, `Unknown class "${id}"`);
   }
@@ -645,20 +755,6 @@ function toggleEdgeSmooth(el, i) {
 
 const AO_SIDES = { room: ['both', 'outside', 'inside', 'none'], hole: ['both', 'outside', 'inside', 'none'], line: ['both', 'left', 'right', 'none'] };
 const aoSides = el => (el.tagName !== 'line' || el.getAttribute('blocks_sight') === 'true') && AO_SIDES[el.tagName];  // a line casts AO only if it blocks sight
-// "AO side" select over the `options`; `inherit` = label of the extra first option (null: none) that is reported as null.
-function aoSideSelect(box, options, value, inherit, onChange) {
-  const l = document.createElement('label');
-  l.innerHTML = '<span>ao_side</span>';
-  const sel = document.createElement('select');
-  if (inherit) sel.add(new Option(inherit, ''));
-  for (const v of options) sel.add(new Option(v, v));
-  sel.value = value;
-  sel.title = 'Which side it darkens (ambient occlusion): a raised stage is "outside"; left/right on a line is relative to its direction of travel';
-  sel.onchange = () => onChange(sel.value === '' ? null : sel.value);
-  l.appendChild(sel);
-  box.appendChild(l);
-}
-
 function renderEdge(box, el, i) {
   const n = parsePts(el.getAttribute('points')).length, id = el.getAttribute('id');
   sub(box, `<${el.tagName}${id ? ` id="${id}"` : ''}> · edge ${i}`);
@@ -670,22 +766,13 @@ function renderEdge(box, el, i) {
   const e = edgeChild(el, i, false);
   button(box, 'Smooth (C)', () => toggleEdgeSmooth(el, i)).classList.toggle('active', curvedOf(el)[i]);
   for (const [a, none] of EDGE_MATS[el.tagName]) {
-    const l = document.createElement('label');
-    l.innerHTML = '<span></span>';
-    l.firstChild.textContent = a;
-    const sel = document.createElement('select');
     const own = el.getAttribute(a);
-    sel.add(new Option(`inherit (${own === null ? 'default' : own || 'none'})`, '\u0000inherit'));
-    if (none) sel.add(new Option('none', ''));
-    for (const mid of Object.keys(S.info.materials)) sel.add(new Option(mid, mid));
-    sel.value = e?.hasAttribute(a) ? e.getAttribute(a) : '\u0000inherit';
-    sel.onchange = () => editEdge(i, { [a]: sel.value === '\u0000inherit' ? null : sel.value });
-    l.appendChild(sel);
-    box.appendChild(l);
+    control(box, a, e?.getAttribute(a) ?? null, v => editEdge(i, { [a]: v }),
+      { type: 'mat', unset: `inherit (${own === null ? 'default' : own || 'none'})`, none: none ? 'none' : undefined });
   }
   if (aoSides(el)) {
-    aoSideSelect(box, aoSides(el), e?.getAttribute('ao_side') ?? '', `inherit (${el.getAttribute('ao_side') ?? 'both'})`,
-      v => editEdge(i, { ao_side: v }));
+    control(box, 'ao_side', e?.getAttribute('ao_side') ?? null, v => editEdge(i, { ao_side: v }),
+      { options: aoSides(el), unset: `inherit (${el.getAttribute('ao_side') ?? 'both'})` });
   }
   field(box, 'desc (optional)', e?.getAttribute('desc'), v => editEdge(i, { desc: v || null }), true);
   if (e) button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); }));
@@ -763,13 +850,6 @@ function thumb(parent, src, title, active, onclick) {
   parent.appendChild(f);
   return f;
 }
-function checkbox(parent, label, checked, onChange) {
-  const l = document.createElement('label'); l.className = 'check';
-  const c = document.createElement('input'); c.type = 'checkbox'; c.checked = checked;
-  c.onchange = () => onChange(c.checked);
-  l.append(c, label);
-  parent.appendChild(l);
-}
 
 // ---------- class editing ----------
 const classSel = id => `class[id="${CSS.escape(id)}"]`;
@@ -831,19 +911,15 @@ function renderClass(box, id) {
     }, doc => { const os = objsOf(doc, id); os.forEach(o => o.setAttribute('class', v)); return os.length > 0; });
   });
   field(box, 'desc', cel.getAttribute('desc'), v => set({ desc: v }), true);
-  for (const a of ['blocks_movement', 'blocks_sight']) {
-    checkbox(box, ` ${a}`, cel.getAttribute(a) === 'true', on => set({ [a]: on ? 'true' : null }));
-  }
+  for (const a of ['blocks_movement', 'blocks_sight']) control(box, a, cel.getAttribute(a), v => set({ [a]: v }));
   const sp = cel.getElementsByTagName('sprite')[0];
   if (sp) {
-    const row = div(box, 'row');
     for (const [a, label] of [['w', 'width (cells)'], ['h', 'height (cells)']]) {
-      field(row, label, sp.getAttribute(a) ?? '1', v => {
-        if (!(+v > 0)) return status('Size must be a positive number of cells.', true);
-        editClass(id, c => setAttrs(c.getElementsByTagName('sprite')[0], { [a]: v }));
-      });
+      control(box, a, sp.getAttribute(a), v => editClass(id, c => setAttrs(c.getElementsByTagName('sprite')[0], { [a]: v })),
+        { type: 'num', label, min: 0.1, max: 6, step: 0.05, def: '1', positive: true });
     }
   }
+  shadowSection(box, a => cel.getAttribute(a), a => v => set({ [a]: v }), null, cel.getAttribute('blocks_movement') === 'true');
 
   const vs = k.sprites[0]?.variants || [];
   sub(box, `Variants (${vs.length})`);

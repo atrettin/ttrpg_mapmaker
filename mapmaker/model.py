@@ -27,7 +27,16 @@ ELEMENT_MANIPULATORS = {
     "door": ["move", "segment_ends"],
     "label": ["move"],
 }
-OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link"}
+# drop shadow numbers: defaults (cells, degrees) reproduce the original fixed shadow (0.06 down-right)
+SHADOW_DEFAULTS = {
+    "shadow_opacity": 0.5,
+    "shadow_blur": 0.06,
+    "shadow_distance": math.hypot(0.06, 0.06),
+    "shadow_angle": 45.0,
+}
+SHADOW_MAX = {"shadow_opacity": 1.0}  # the others only need to be >= 0 (angle: any finite number)
+SHADOW_ATTRS = ("shadow", *SHADOW_DEFAULTS)
+OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link", *SHADOW_ATTRS}
 # Template for a new map (`mapmaker new`, and New map… in the GUI).
 NEW_MAP = """<map version="1" name="{name}" width="{width:g}" height="{height:g}" ppc="{ppc}">
   <include src="{include}"/>
@@ -129,6 +138,7 @@ class Klass:
     blocks_movement: bool
     blocks_sight: bool
     shadow: bool
+    shadow_style: dict  # SHADOW_DEFAULTS, overridden by the class's own attributes
     light: tuple[float, str] | None
     file: Path
     chain: list[str] = field(default_factory=list)
@@ -247,6 +257,7 @@ class Obj:
     variant: int | None
     desc: str
     params: dict
+    shadow: dict = field(default_factory=dict)  # only the shadow attributes this instance sets
 
 
 @dataclass
@@ -337,6 +348,25 @@ class _Ctx:
             return v == "true"
         self.err(el, f"'{attr}' must be true or false, got {v!r}")
         return default
+
+    def shadow(self, el) -> dict:
+        """The shadow attributes `el` sets (`shadow` bool, the numbers range-checked)."""
+        out = {}
+        if "shadow" in el.attrib:
+            out["shadow"] = self.bool(el, "shadow")
+        for a, default in SHADOW_DEFAULTS.items():
+            if a not in el.attrib:
+                continue
+            v = self.num(el, a, default)
+            top = SHADOW_MAX.get(a, math.inf)
+            if not math.isfinite(v) or (a != "shadow_angle" and not 0 <= v <= top):
+                self.err(
+                    el,
+                    f"'{a}' must be {f'between 0 and {top:g}' if top < math.inf else 'a non-negative number'}, got {el.get(a)!r}",
+                )
+                v = default
+            out[a] = v
+        return out
 
     def point(self, el, attr):
         pts = self.points(el, attr, minimum=1)
@@ -467,6 +497,7 @@ def _parse_class(el, ctx: _Ctx):
         else:
             ctx.warn(c, "unknown element, ignored")
     bm = ctx.bool(el, "blocks_movement")
+    sh = ctx.shadow(el)
     return Klass(
         cid,
         ext,
@@ -475,7 +506,8 @@ def _parse_class(el, ctx: _Ctx):
         props,
         bm,
         ctx.bool(el, "blocks_sight"),
-        ctx.bool(el, "shadow", default=bm),
+        sh.get("shadow", bm),
+        {a: sh.get(a, d) for a, d in SHADOW_DEFAULTS.items()},
         light,
         ctx.path,
     )
@@ -816,6 +848,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             variant,
                             c.get("desc", ""),
                             params,
+                            ctx.shadow(c),
                         )
                     )
                 elif c.tag == "label":
@@ -911,6 +944,7 @@ def classes_json(m: Map, url) -> dict:
                 "blocks_movement": k.blocks_movement,
                 "blocks_sight": k.blocks_sight,
                 "shadow": k.shadow,
+                **k.shadow_style,
                 "light": k.light and {"radius": k.light[0], "color": k.light[1]},
                 "sprites": [
                     {"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}

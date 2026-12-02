@@ -52,8 +52,12 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   `ao_side="outside"|"inside"` on a room, hole or `<edge>` casts it on one side of that outline only (`none`: not at all) (a raised stage shades the hall, not itself; a merge group uses its union; GUI: ao_side select). A `blocks_sight` line (or its `<edge>`) takes `ao_side="left|right"` (of travel, as `edges`): its shading is clipped to strips on that side of its segments; per-edge works on smooth lines too.
   Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the Inspector's Lighting
   section (shown with nothing selected) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
-- Furniture drop shadows: `<class shadow="true|false">`, default `blocks_movement`: a soft offset shadow
-  in map space (an SVG filter), baked into PNG and `.dd2vtt`.
+- Furniture drop shadows: `<class shadow="true|false">` (default `blocks_movement`) plus `shadow_opacity` (0-1, 0.5),
+  `shadow_blur` (cells, 0.06), `shadow_distance` (cells, 0.085) and `shadow_angle` (degrees, 45 = down-right); an
+  `<obj>` may override any of them. A soft offset shadow in map space (one SVG filter per distinct look), baked into
+  the PNG but not into the `.dd2vtt` image. GUI: a Shadow section in the class and object inspectors.
+- Typed inspector widgets: one attribute-type table in app.js drives checkbox / slider + number / dropdown /
+  colour / text controls in the element and class inspectors; sliders commit on release.
 
 - Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
   pillar, in the dd2vtt walls too); `wall=""` makes an abyss whose `surface` is a rim. Hole tool (H) in the GUI;
@@ -87,6 +91,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
+- **Drop shadows in `.dd2vtt`** (Roll20): the export image has no drop shadows; options: bake them into the exported image behind an export option, or export them as a separate layer image.
 - **PDF print.**
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 
@@ -98,7 +103,6 @@ with "not supported yet", so turning them on later doesn't change existing files
   blend modes of the lighting overlay); profile there, maybe rasterise the lighting layer.
 - **Per-vertex corners**: a curved edge next to a straight one keeps a kink (intended, e.g. a bay window); a
   per-vertex tangent mode (`<vertex i>`) would plug into `_tangents` in render.py and `smoothEdges` in manipulators.js.
-- **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.
 - **Multi-select, copy/paste.**
 - **Z-order buttons** (Forward, Backward, Front, Back) to reorder any element within its layer, rooms in `<base>`
   too. Overlap follows document order only for now, which also decides which merged room lies on top.

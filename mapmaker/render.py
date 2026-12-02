@@ -470,15 +470,19 @@ def _pattern(pid, mat, kind, href) -> str:
     )
 
 
-def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True) -> str:
+def render_svg(
+    m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True, shadows: bool = True
+) -> str:
     """href(path) -> URL used in <image>. editor=True adds data-idx hooks and shows invisible things.
-    lighting=False skips the darkness/light pass (it only runs when some ambient < 1)."""
+    lighting=False skips the darkness/light pass (it only runs when some ambient < 1); shadows=False the drop shadows.
+    """
     out = []
     w, h = m.width, m.height
     out.append(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_f(w)} {_f(h)}" '
         f'width="{int(w * m.ppc)}" height="{int(h * m.ppc)}">'
     )
+    drops = {} if shadows else None  # filter id -> <filter>: one per distinct drop shadow look
     used = {}  # pattern id -> (material, kind): only patterns the map uses go into <defs>
     defs_at = len(out)
 
@@ -626,7 +630,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 if mat and mat.src:
                     out += _line_bands(m, it, fill, di(it.idx))
             elif isinstance(it, Obj):
-                out.append(_obj(m, it, href, di))
+                out.append(_obj(m, it, href, di, drops))
             elif isinstance(it, Label):
                 labels.append(
                     f'<text{di(it.idx)} x="{_f(it.x)}" y="{_f(it.y)}" font-size="{_f(it.size)}" '
@@ -636,7 +640,7 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 )
         out.append("</g>")
 
-    drop = DROP_FILTER if any("url(#drop)" in x for x in out) else ""
+    drop = "".join(drops.values()) if drops else ""
     out.insert(
         defs_at,
         "<defs>" + "".join(_pattern(pid, mat, kind, href) for pid, (mat, kind) in used.items()) + drop + "</defs>",
@@ -652,17 +656,33 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     return "\n".join(out)
 
 
-DROP_DX = DROP_DY = 0.06  # shadow offset, map cells (down-right)
-DROP_BLUR = 0.06  # shadow blur stdDeviation, map cells
-DROP_OPACITY = 0.5  # shadow darkness
-DROP_FILTER = (
-    '<filter id="drop" x="-50%" y="-50%" width="200%" height="200%">'
-    f'<feDropShadow dx="{DROP_DX}" dy="{DROP_DY}" stdDeviation="{DROP_BLUR}" flood-color="#000" '
-    f'flood-opacity="{DROP_OPACITY}"/></filter>'
-)
+DROP_DEFAULT = [0.5, 0.06, 0.06, 0.06]  # opacity, blur, dx, dy: the original fixed look
 
 
-def _obj(m: Map, o: Obj, href, di) -> str:
+def _drop_filter(op, blur, dx, dy) -> tuple[str, str]:
+    """(id, <filter>) for one shadow look; the id is made of the values so equal looks share one filter. The
+    default look keeps the id "drop"."""
+    vals = [round(v, 3) for v in (op, blur, dx, dy)]  # 3 places: the GUI's 0.085 distance shares the default filter
+    name = "_".join(f"{v:g}".replace("-", "m").replace(".", "p") for v in vals)
+    fid = "drop" if vals == DROP_DEFAULT else f"drop_{name}"
+    return fid, (
+        f'<filter id="{fid}" x="-100%" y="-100%" width="300%" height="300%">'
+        f'<feDropShadow dx="{vals[2]:g}" dy="{vals[3]:g}" stdDeviation="{vals[1]:g}" flood-color="#000" '
+        f'flood-opacity="{vals[0]:g}"/></filter>'
+    )
+
+
+def _shadow_look(k, o: Obj):
+    """(opacity, blur, dx, dy) of an object's drop shadow in map space, or None. The instance overrides the class."""
+    if not (k and o.shadow.get("shadow", k.shadow)):
+        return None
+    st = k.shadow_style | {a: v for a, v in o.shadow.items() if a != "shadow"}
+    ang = math.radians(st["shadow_angle"])
+    d = st["shadow_distance"]
+    return st["shadow_opacity"], st["shadow_blur"], d * math.cos(ang), d * math.sin(ang)
+
+
+def _obj(m: Map, o: Obj, href, di, drops: dict | None) -> str:
     k = m.classes.get(o.cls)
     tf = (
         f"translate({_f(o.x)},{_f(o.y)}) rotate({_f(o.rot)}) "
@@ -684,7 +704,13 @@ def _obj(m: Map, o: Obj, href, di) -> str:
         )
     g = f'<g{di(o.idx)} transform="{tf}">{"".join(body)}</g>'
     # the filter wraps the transform group so the offset stays in map space
-    return f'<g filter="url(#drop)">{g}</g>' if k and k.shadow else g
+    look = _shadow_look(k, o) if drops is not None else None
+    if not look:
+        return g
+    fid, filt = _drop_filter(*look)
+    if drops is not None:
+        drops[fid] = filt
+    return f'<g filter="url(#{fid})">{g}</g>'
 
 
 def grid_svg(w, h) -> str:
@@ -707,9 +733,9 @@ def data_uri(path: Path) -> str:
     return f"data:{MIME.get(path.suffix.lower(), 'image/png')};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
-def render_png(m: Map, grid: bool = False, lighting: bool = True) -> bytes:
+def render_png(m: Map, grid: bool = False, lighting: bool = True, shadows: bool = True) -> bytes:
     import resvg_py
 
     cache = {}
     href = lambda p: cache.setdefault(p, data_uri(p))
-    return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid, lighting=lighting)))
+    return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid, lighting=lighting, shadows=shadows)))

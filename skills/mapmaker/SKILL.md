@@ -75,6 +75,9 @@ Library definitions:
     <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->
     <variant src="assets/chair_b.png"/>
   </sprite>
+  <!-- Drop shadow (default: on when blocks_movement): shadow="true|false", shadow_opacity 0-1 (0.5), shadow_blur
+       cells (0.06), shadow_distance cells (0.085), shadow_angle degrees (45 = down-right, 90 = down). An <obj> may
+       set any of these too and wins over its class. Not in the .dd2vtt image. -->
   <light radius="4" color="#ffcc88"/>                 <!-- optional; lights the render when ambient < 1, exported to .dd2vtt -->
   <prop key="material">velvet</prop>                  <!-- free-form notes -->
 </class>
@@ -160,6 +163,7 @@ Library definitions:
   objects outside rooms, so verify layouts by reasoning over coordinates (sprite size = footprint).
 - Any element may have an `id`. On `<obj>` everything except `class`, `x`, `y` is optional (`rot` defaults to 0).
 - Writing the whole file is fine; the GUI reloads after any change and recovers on its next poll if it caught a half-written file.
+- `<obj>` may override its class's drop shadow with `shadow`, `shadow_opacity`, `shadow_blur`, `shadow_distance`, `shadow_angle` (ranges: opacity 0-1, the rest >= 0; `check` errors otherwise).
 - `variant="N"` on an `<obj>` pins a specific variant (0-based). Optional: `scale`, `flip="true"` (mirror), `id`.
 - **Not supported yet** (check rejects them): `extends` other than `object`, `<param>`, `if=`, area/line inside a class,
   unknown `<obj>` attributes. Don't invent attributes. Unknown elements are ignored with a warning.
