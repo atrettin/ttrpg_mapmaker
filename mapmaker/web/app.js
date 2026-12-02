@@ -65,9 +65,10 @@ function setDoc(path, text, hash) {
 // Edits run one at a time, so rapid clicks never race each other.
 let queue = Promise.resolve();
 // view: how to show the result; the default re-renders the map, an edit that can't change the picture passes less.
-const edit = (path, mutate, view = refresh) =>
-  (queue = queue.then(() => editNow(path, mutate, view)).catch(e => status(String(e), true)));
-async function editNow(path, mutate, view) {
+// group: edits with the same group within a second of each other merge into one undo step (a burst of nudges).
+const edit = (path, mutate, view = refresh, group = null) =>
+  (queue = queue.then(() => editNow(path, mutate, view, group)).catch(e => status(String(e), true)));
+async function editNow(path, mutate, view, group) {
   S.busy = true;
   try {
     let d = S.docs[path];
@@ -83,23 +84,26 @@ async function editNow(path, mutate, view) {
       r = await put(path, ser(doc), d.hash);
     }
     if (!r.ok) { status(r.body?.error || `save failed (${r.status})`, true); return refresh(); }
-    S.undo.push({ path, before: d.text, after: r.body.text });
+    const last = S.undo.at(-1), t = Date.now();
+    if (group && last?.group === group && last.path === path && t - last.t < 1000) Object.assign(last, { after: r.body.text, t });
+    else S.undo.push({ path, before: d.text, after: r.body.text, group, t });
     S.redo = [];
     if (res instanceof Element && path === S.mapPath) S.sel = { idx: idxOf(res), edge: keepEdge.get(res) };
     setDoc(path, r.body.text, r.body.hash);
     await view();
   } finally { S.busy = false; }
 }
-const editEl = (path, loc, fn) => edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; });
+const editEl = (path, loc, fn, group) =>
+  edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; }, refresh, group);
 const keepEdge = new WeakMap();  // element -> the edge to keep picked after an edit of it
-const editSel = fn => {
+const editSel = (fn, group) => {
   if (!S.sel) return;
   const edge = S.sel.edge;
   return editEl(S.mapPath, locator(elAt(S.sel.idx)), (el, doc) => {
     const res = fn(el, doc) ?? el;
     if (res === el && edge != null) keepEdge.set(el, edge);
     return res;
-  });
+  }, group);
 };
 
 function recordExternal(path, text, hash) {
@@ -1201,8 +1205,10 @@ document.addEventListener('keydown', e => {
   const arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
   if (arrows[k] && el && manipulatorsFor(el, S.info).includes('move')) {
     e.preventDefault();
-    const s = e.altKey ? 0.1 : 1, [dx, dy] = arrows[k];
-    return editSel(x => setMoved(x, manipulators.move.drag(x, { free: true }, 'body', { x: dx * s, y: dy * s }, { x: 0, y: 0 })));
+    if (e.repeat && S.busy) return;  // a held key skips repeats while the last nudge is still saving: no backlog
+    const s = e.shiftKey ? S.snap || 1 : 0.05, [dx, dy] = arrows[k];  // Shift: the snap step (1 if snap is off)
+    return editSel(x => setMoved(x, manipulators.move.drag(x, { free: true }, 'body', { x: dx * s, y: dy * s }, { x: 0, y: 0 })),
+      `nudge ${S.sel.idx}`);
   }
 });
 
