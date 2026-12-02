@@ -28,6 +28,7 @@ button, .button { background: var(--bg); border: 1px solid var(--line); border-r
   cursor: pointer; text-decoration: none; }
 button:hover, .button:hover { border-color: var(--accent); }
 button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+#tools button.blocked { opacity: 0.45; }  /* its target layer is hidden or locked (tooltip says which) */
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 select, input { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
 h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 6px;

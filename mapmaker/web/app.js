@@ -395,6 +395,7 @@ function renderPanels() {
   if (!S.activeLayer || (S.activeLayer !== 'base' && !layers.some(l => l.getAttribute('id') === S.activeLayer)))
     S.activeLayer = layers.at(-1)?.getAttribute('id') || 'base';
 
+  markBlockedTools();
   // layers, topmost first
   const ul = $('#layers');
   ul.replaceChildren();
@@ -1069,7 +1070,8 @@ function setTool(t) {
     line: `Click points of a line (${S.lineMat || 'pick a 1D material'}); Enter or double-click to finish.`,
     stamp: `Click to place "${S.stampClass || 'pick a class'}". R rotates the next instance.`,
   };
-  status(hints[t]);
+  const why = S.info && CREATE[t] && createBlock(CREATE[t]);
+  status(why || hints[t], !!why);
   if (S.info) renderPanels();
   drawOverlay();
 }
@@ -1092,6 +1094,28 @@ function stampPos(p) {
   const [w, h] = odd90 ? [s.h, s.w] : [s.w, s.h];
   const sn = (v, size) => (S.snap === 1 && Math.round(size) % 2 ? Math.floor(v) + 0.5 : snapTo(v)); // odd sprites centre on a half cell only at step 1
   return { x: sn(p.x, w), y: sn(p.y, h) };
+}
+
+// Where each creation tool puts new elements; createBlock says why that container can't take them (hidden or locked).
+const CREATE = { room: 'base', hole: 'base', door: 'base', area: 'layer', line: 'layer', stamp: 'layer' };
+function createBlock(where) {
+  const doc = mapDoc(), want = S.activeLayer !== 'base' && S.activeLayer;
+  const lay = where === 'base' ? doc.getElementsByTagName('base')[0]  // the same lookup as targetLayer
+    : (want && doc.querySelector(`layer[id="${CSS.escape(want)}"]`)) || doc.getElementsByTagName('layer')[0];
+  if (!lay) return null;  // made on demand: visible and unlocked
+  const name = lay.tagName === 'base' ? 'Base' : lay.getAttribute('name') || lay.getAttribute('id');
+  if (lay.getAttribute('visible') === 'false') return `Layer "${name}" is hidden: show it or pick another layer.`;
+  if (lay.getAttribute('locked') === 'true') return `Layer "${name}" is locked: unlock it or pick another layer.`;
+  return null;
+}
+// Grey out the creation tools that can't place anything right now (their tooltip says why).
+function markBlockedTools() {
+  document.querySelectorAll('#tools button').forEach(b => {
+    const why = CREATE[b.dataset.tool] && createBlock(CREATE[b.dataset.tool]);
+    b.dataset.title ??= b.title;
+    b.classList.toggle('blocked', !!why);
+    b.title = why ? `${b.dataset.title} — ${why}` : b.dataset.title;
+  });
 }
 
 function targetLayer(doc) {
@@ -1128,6 +1152,8 @@ function finishDrawing() {
   const d = S.draw;
   if (!d) return;
   S.draw = null;
+  const why = createBlock(CREATE[d.kind]);  // the layer was hidden or locked while drawing
+  if (why) { status(why, true); return drawOverlay(); }
   const pts = d.pts, smooth = d.smooth ? 'true' : null;
   if (d.kind === 'line' ? pts.length < 2 : pts.length < 3) { drawOverlay(); return; }
   if (d.kind === 'room') {
@@ -1231,6 +1257,8 @@ vp.addEventListener('pointerdown', e => {
     S.drag = { kind: 'handle', name: 'move', id: 'body', start: p, moved: false };
     return;
   }
+  const blocked = CREATE[S.tool] && createBlock(CREATE[S.tool]);
+  if (blocked) return status(blocked, true);  // no invisible or uneditable new elements
   if (S.tool === 'select') {
     // topmost element under the pointer that isn't on a locked layer; locked ones are clicked through
     const hit = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest('#map [data-idx]'))
@@ -1353,6 +1381,7 @@ document.addEventListener('keydown', e => {
   const el = S.sel && elAt(S.sel.idx);
   if (mod && k === 'd' && el) {
     e.preventDefault();
+    if (isLocked(el) || el.closest('layer[visible="false"]')) return status("Its layer is hidden or locked: the copy can't go there.", true);
     return editSel((x, doc) => {
       const c = x.cloneNode(true);
       for (const e of [c, ...c.getElementsByTagName('*')]) e.removeAttribute('id');  // a room's holes too
