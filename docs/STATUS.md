@@ -41,7 +41,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   `objects_line_of_sight` (a stage curtain); GUI checkbox in the line inspector.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
-  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); abyss holes stay dark, a walled hole on lit ground is lit at the background's ambient (a courtyard). `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
+  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); abyss holes stay dark, a walled hole on lit ground is lit at the background's ambient (a courtyard). `ambient` on a `<hole>` (inspector slider, inherits the room's) overrides that, and applies to everything drawn over the hole (stairs; also a bridge, trade-off); `ambient` on a `<line>` overrides whatever lies beneath its band (slider, "floor's" = beneath). `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
   map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
@@ -50,7 +50,14 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - Ambient occlusion: `ao="0.4"` on `<map>` (0 to 1, default 0 = off) darkens room floors (and lit ground) near walls, closed doors and
   `blocks_sight` objects, more in corners and narrow gaps; baked into the PNG and `.dd2vtt` image, independent of `ambient`.
   `ao_side="outside"|"inside"` on a room, hole or `<edge>` casts it on one side of that outline only (`none`: not at all) (a raised stage shades the hall, not itself; a merge group uses its union; GUI: ao_side select). A `blocks_sight` line (or its `<edge>`) takes `ao_side="left|right"` (of travel, as `edges`): its shading is clipped to strips on that side of its segments; per-edge works on smooth lines too.
-  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the Inspector's Lighting
+  Lines and areas are shaded too (rugs, paths, stairs and their side strips, from walls, closed doors, `blocks_sight`
+  things and hole/room edges, honouring `ao_side`): the floor AO is drawn under the walls, and the same strokes
+  (defined once, `<g id="aosrc">`, reused with `<use>`) are drawn again on top of each run of lines/areas in a layer,
+  clipped to their outlines (`lighting.ao_use`), so a later object is not shaded. The floor AO is clipped to the lit ground minus the drawn lines and areas, so semi-transparent
+  parts (a `blend` edge, `fade` caps, alpha textures) are shaded once. The run's AO stays pending across objects and layers and is
+  flushed (one `<use>`) only when an object's box lands on it, and once before the lighting, so usually one extra `<use>`
+  (about +10-25% render time). Shortcuts: objects (sprites) stay unshaded; area rims (`surface` strips outside the polygon)
+  stay unshaded; an object's box is its sprites' hull plus 0.3 cells. GUI: the Inspector's Lighting
   section (shown with nothing selected) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
 - Furniture drop shadows: `<class shadow="true|false">` (default `blocks_movement`) plus `shadow_opacity` (0-1, 0.5),
   `shadow_blur` (cells, 0.06), `shadow_distance` (cells, 0.085) and `shadow_angle` (degrees, 45 = down-right); an

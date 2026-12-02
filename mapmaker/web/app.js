@@ -587,9 +587,9 @@ const ATTRS = {
 // link, desc); every one is always shown, the unset ones greyed. Other present attributes follow, sorted by name.
 const SHOWN = {
   room: ['id', 'points', 'floor', 'wall', 'surface', 'edges', 'merge', 'blend', 'smooth', 'flip', 'ambient', 'ao_side', 'link', 'desc'],
-  hole: ['id', 'points', 'wall', 'surface', 'edges', 'smooth', 'ao_side', 'link', 'desc'],
+  hole: ['id', 'points', 'wall', 'surface', 'edges', 'smooth', 'ambient', 'ao_side', 'link', 'desc'],
   area: ['id', 'points', 'material', 'surface', 'edges', 'blend', 'smooth', 'link', 'desc'],
-  line: ['id', 'points', 'material', 'width', 'surface', 'edges', 'fade', 'smooth', 'flip', 'blocks_sight', 'ao_side', 'link', 'desc'],
+  line: ['id', 'points', 'material', 'width', 'surface', 'edges', 'fade', 'smooth', 'flip', 'blocks_sight', 'ambient', 'ao_side', 'link', 'desc'],
   door: ['id', 'kind', 'from', 'to', 'link', 'desc'],
   obj: ['id', 'class', 'x', 'y', 'rot', 'scale', 'flip', 'link', 'desc'],  // then the variant picker and Shadow
   label: ['id', 'text', 'x', 'y', 'size', 'link', 'desc'],
@@ -611,7 +611,7 @@ function control(box, a, cur, onSet, o = {}) {
     parent.firstChild.append(label);
     if (resettable) {
       const r = button(parent.firstChild, '↺', ev => { ev.preventDefault(); onSet(null); });
-      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : `Reset to the default (${def})`;
+      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inheritLabel ?? sp.inherit}` : `Reset to the default (${def})`;
     }
     parent.title = sp.tip || '';
     return parent;
@@ -625,7 +625,7 @@ function control(box, a, cur, onSet, o = {}) {
     l.append(c, ` ${label}`);
     if (resettable) {
       const r = button(l, '↺', ev => { ev.preventDefault(); onSet(null); });
-      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : 'Reset to the default';
+      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inheritLabel ?? sp.inherit}` : 'Reset to the default';
     }
   } else if (type === 'num') {
     head(l);
@@ -736,7 +736,11 @@ function buildInspector(box) {
       if (!sides) o.disabled = 'A line casts ambient occlusion only if it blocks sight';
     }
     if (a === 'blend' && tag === 'room' && !el.hasAttribute('merge')) o.disabled = 'blend fades a merged room into its group: set merge first';
-    if (a === 'ambient') o.inherit = mapDoc().documentElement.getAttribute('ambient') ?? '1';
+    if (a === 'ambient') {  // a hole inherits its room's level
+      const base = tag === 'hole' ? el.parentElement : null;
+      o.inherit = base?.getAttribute('ambient') ?? mapDoc().documentElement.getAttribute('ambient') ?? '1';
+      if (tag === 'line') o.inheritLabel = "floor's";  // the level beneath varies along the line: the slider shows the map's
+    }
     if (a === 'wall' && tag === 'hole') Object.assign(o, { none: 'abyss (no wall)', unset: "room's wall" });
     if (a === 'wall' && tag === 'room') o.unset = 'no wall';  // a room without walls has no wall attribute
     if (a === 'desc') o.label = 'desc (optional)';

@@ -817,3 +817,116 @@ def test_dd2vtt_image_has_no_drop_shadow(tmp_path):
     assert "drop" not in render_svg(m, lambda p: p.name, shadows=False)
     img = Image.open(BytesIO(base64.b64decode(to_dd2vtt(m)["image"])))
     assert img.tobytes() == Image.open(BytesIO(render_png(m, lighting=False, shadows=False))).tobytes()
+
+
+def _lit_map(tmp_path, name="h"):
+    """make(map_attrs, hole_attrs, layer): a 12x12 room (brick walls) with a 4x4 hole, rendered at 50 px per cell;
+    returns (model, report, pixel(x, y) in cells)."""
+    mp = copy_example(tmp_path).with_name(f"{name}.map.xml")
+
+    def make(attrs="", hole="", layer="", bg=""):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50"{attrs}><include src="library.xml"/><base>{bg}'
+            f'<room floor="carpet" wall="brick" points="0,0 12,0 12,12 0,12"><hole {hole} points="4,4 8,4 8,8 4,8"/></room>'
+            f'</base><layer id="l">{layer}</layer></map>'
+        )
+        m, r = load(mp)
+        assert r.errors == [], r.errors
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return m, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    return make
+
+
+def test_hole_ambient(tmp_path):
+    make = _lit_map(tmp_path)
+    stairs = '<line material="stairs" width="1.4" points="6,3 6,9"/>'
+    at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
+    m, base = make(' ambient="0.8"', 'wall="brick"', stairs)
+    assert at(m, 6, 6) == [0.8]
+    m, px = make(' ambient="0.8"', 'wall="brick" ambient="0.2"', stairs)
+    assert at(m, 6, 6) == [0.2] and at(m, 2, 2) == [0.8]
+    assert px(6, 6) < base(6, 6) and px(6, 3.4) == base(6, 3.4)  # the stairs go dark only over the hole
+    # a hole's ambient alone starts the lighting pass; a bad value is an error
+    assert make("", 'ambient="0.5"')[0].dark
+    (tmp_path / "p" / "h.map.xml").write_text(
+        (tmp_path / "p" / "h.map.xml").read_text().replace('ambient="0.5"', 'ambient="3"')
+    )
+    assert any("ambient" in e for e in load(tmp_path / "p" / "h.map.xml")[1].errors)
+    # guard (a): a bridge over an abyss without hole ambient keeps the room's level, and no AO from the abyss edge
+    bridge = '<line material="bridge" width="1" points="0.5,6 11.5,6"/>'
+    m, off = make(' ambient="0.5"', 'wall=""', bridge)
+    assert at(m, 6, 6) == [0.5]
+    from mapmaker.lighting import lit_geometry
+
+    assert lit_geometry(m).contains(shapely.Point(6, 6))
+    _, on = make(' ambient="0.5" ao="0.9"', 'wall=""', bridge)
+    assert on(4.1, 6) == off(4.1, 6) and on(0.6, 6) < off(0.6, 6)  # shaded only near the real wall
+    # guard (b): a walled hole on lit ground is the background's level; its own ambient wins
+    yard = '<background color="#808080" lit="true" ambient="1"/>'
+    m, _ = make(' ambient="0.5"', 'wall="brick"', bg=yard)
+    assert at(m, 6, 6) == []  # ambient 1: no darkness
+    m, _ = make(' ambient="0.5"', 'wall="brick" ambient="0.3"', bg=yard)
+    assert at(m, 6, 6) == [0.3]
+
+
+def test_light_adds_on_dark_hole_and_ao_shades_lines_not_objects(tmp_path):
+    make = _lit_map(tmp_path, "l")
+    stairs = '<line material="stairs" width="1.4" points="6,3 6,9"/>'
+    lamp = '<obj class="lamp" x="6" y="7.5"/>'
+    _, dark = make(' ambient="0.8"', 'wall="brick" ambient="0.1"', stairs)
+    _, lit = make(' ambient="0.8"', 'wall="brick" ambient="0.1"', stairs + lamp)
+    assert lit(6, 6.4) > dark(6, 6.4) + 20  # guard (c): a lamp still lights the dark stairs
+    # AO on a line beside a wall: darker near the wall than without ao; a sprite over the same spot is not shaded
+    wall = '<line material="stairs" width="1" points="0.3,3 0.3,9"/>'
+    chair = '<obj class="trapdoor" x="0.5" y="5"/>'
+    _, off = make("", "", wall + chair)
+    _, on = make(' ao="0.9"', "", wall + chair)
+    assert on(0.55, 8) < off(0.55, 8)  # the line, shaded by the wall at x=0
+    assert on(0.5, 5) == off(0.5, 5)  # the sprite is not
+    # an area (a rug) is shaded like the floor it lies on
+    rug = '<area material="rug" points="0.3,3 2,3 2,9 0.3,9"/>'
+    _, off = make("", "", rug)
+    _, on = make(' ao="0.9"', "", rug)
+    assert on(0.6, 6) < off(0.6, 6)
+
+
+def test_line_ambient(tmp_path):
+    make = _lit_map(tmp_path, "la")
+    at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
+    bridge = '<line material="bridge" width="1" points="2,6 10,6"{}/>'
+    m, dim = make(' ambient="0.8"', 'wall="" ambient="0.1"', bridge.format(""))
+    assert at(m, 6, 6) == [0.1]
+    m, bright = make(' ambient="0.8"', 'wall="" ambient="0.1"', bridge.format(' ambient="1"'))
+    assert at(m, 6, 6) == [] and at(m, 5, 5) == [0.1] and at(m, 1, 1) == [0.8]  # bright band, dark hole around
+    assert bright(6.1, 6) > dim(6.1, 6) and bright(6, 4.5) == dim(6, 4.5)
+    m, _ = make("", 'wall=""', bridge.format(' ambient="0.3"'))
+    assert m.dark and at(m, 6, 6) == [0.3]  # a line's ambient alone starts the lighting pass
+    mp = tmp_path / "p" / "la.map.xml"
+    mp.write_text(mp.read_text().replace('ambient="0.3"', 'ambient="2"'))
+    assert any("ambient" in e for e in load(mp)[1].errors)
+
+
+def test_ambient_guards_and_ao_runs(tmp_path):
+    make = _lit_map(tmp_path, "g")
+    at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
+    # a hidden layer's line with ambient changes nothing
+    hidden = '</layer><layer id="h" visible="false"><line material="bridge" width="1" points="2,6 10,6" ambient="0.2"/>'
+    m, _ = make("", "", hidden)
+    assert not m.dark and ambient_regions(m) == {}
+    m, _ = make(' ambient="0.8"', "", hidden)
+    assert at(m, 6, 6) == [0.8]
+    # a room inside a hole that has ambient keeps its own
+    inner = '<room floor="carpet" wall="brick" ambient="0.9" points="5,5 7,5 7,7 5,7"/>'
+    m, _ = make(' ambient="0.8"', 'wall="brick" ambient="0.2"', bg=inner)
+    assert at(m, 6, 6) == [0.9] and at(m, 4.5, 4.5) == [0.2]
+    # AO runs: a far-away object does not split the run, one on the line does (a line follows it)
+    runs = lambda layer: render_svg(make(' ao="0.8"', "", layer)[0], str).count('href="#aosrc"')
+    line = '<line material="stairs" width="1" points="6,1 6,3"/>'
+    far = '<obj class="trapdoor" x="1" y="10"/>'
+    on = '<obj class="trapdoor" x="6" y="2"/>'
+    assert runs(line) == 2 and runs(line + far + line.replace("6,1 6,3", "9,1 9,3")) == 2
+    assert runs(line + on + line.replace("6,1 6,3", "9,1 9,3")) == 3
+    # the floor's AO stops under a drawn line: it is not counted twice
+    svg = render_svg(make(' ao="0.8"', "", line)[0], str)
+    assert 'id="ao" href="#aosrc"' in svg

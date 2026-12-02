@@ -205,6 +205,7 @@ class Hole:
     smooth: bool = False
     flip: bool = True  # walls face out of the hole, into the room
     ao_side: str = "both"
+    ambient: float | None = None  # light level of the hole's area (and what lies over it); None = the room's
     edge_props: dict[int, Edge] = field(default_factory=dict)
 
 
@@ -243,6 +244,7 @@ class Line:
     edge_props: dict[int, Edge] = field(default_factory=dict)
     blocks_sight: bool = False  # the centre line casts shadows and exports as line of sight (a curtain)
     ao_side: str = "both"  # see LINE_AO_SIDES
+    ambient: float | None = None  # light level over the whole band, whatever lies beneath; None = what lies beneath
 
 
 @dataclass
@@ -303,7 +305,22 @@ class Map:
     @property
     def dark(self) -> bool:
         """Is any part below full light (then the lighting pass runs)?"""
-        return min(self.ambient, self.background_ambient, *(r.ambient for r in self.rooms)) < 1
+        return (
+            min(
+                self.ambient,
+                self.background_ambient,
+                *(r.ambient for r in self.rooms),
+                *(h.ambient for r in self.rooms for h in r.holes if h.ambient is not None and len(h.points) >= 3),
+                *(  # as lighting.ambient_regions: only what is drawn
+                    i.ambient
+                    for lay in self.layers
+                    if lay.visible
+                    for i in lay.items
+                    if isinstance(i, Line) and i.ambient is not None and len(i.points) >= 2
+                ),
+            )
+            < 1
+        )
 
     @property
     def root_dir(self) -> Path:
@@ -754,6 +771,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             ctx.bool(h, "smooth"),
                             edge_props=edge_children(h),
                             ao_side=ao_side(h),
+                            ambient=ambient(h, room.ambient) if "ambient" in h.attrib else None,
                         )
                         # shortcut: tests the raw room polygon, not its smooth curve; upgrade if curved caves misfire
                         if (
@@ -820,6 +838,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             edge_children(c),
                             ctx.bool(c, "blocks_sight"),
                             ao_side(c, LINE_AO_SIDES),
+                            ambient(c, 1.0) if "ambient" in c.attrib else None,
                         )
                     )
                 elif c.tag == "obj":

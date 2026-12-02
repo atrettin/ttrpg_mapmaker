@@ -146,9 +146,14 @@ Library definitions:
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
   street, a yard: lanterns outside a building); abyss holes (`wall=""`) stay dark either way, while a walled hole on lit ground is outdoors (an inner courtyard: lit, at the background's `ambient`). Shadows have soft edges and a weak fill light bounced off nearby walls, so they are never fully black. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
   VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
+  `ambient` on a `<hole>` sets the light level of the hole's area (default: the room's; a stair well down into a
+  cellar: `<hole ambient="0.3">`), and everything drawn over the hole gets that level too (stairs, a bridge: the
+  darkness works by region). `ambient` on a `<line>` sets its level over its whole band, whatever lies beneath
+  (a bright bridge over a dark hole: set `ambient` on the bridge line; later lines cover earlier ones). Lights still
+  add on top of all of these.
 - **Ambient occlusion**: `ao` on `<map>` (0 to 1, default 0 = off, try 0.4) darkens floors near walls, closed doors
-  and `blocks_sight` objects, more in corners and narrow gaps. It works at any `ambient`; objects drawn on the floor
-  are not shaded. `ao_side` on a `<room>`, `<hole>` or `<edge i>` (`both` default, `outside`, `inside`, `none`; relative to
+  and `blocks_sight` objects, more in corners and narrow gaps. It works at any `ambient`. `<line>` and `<area>`
+  (paths, stairs with their side strips, rugs) are shaded like the floor they lie on; `<obj>` sprites are not. `ao_side` on a `<room>`, `<hole>` or `<edge i>` (`both` default, `outside`, `inside`, `none`; relative to
   the polygon, an `<edge>` overrides its element) limits the shading from those walls to one side: a raised stage in
   a hall is `ao_side="outside"` (shades the hall floor, not its own top); `none` turns it off for those walls. On a
   hole, `inside` only shows where something lit lies inside it (a courtyard on lit ground, an area or line).

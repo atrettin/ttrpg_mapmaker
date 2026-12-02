@@ -542,10 +542,11 @@ def render_svg(
                 out.append(f'<polygon{di(ho.idx)} points="{_pts(pts)}" fill="#000" fill-opacity="0"/>')
             # an abyss rim (edges without a wall): on the floor around the hole, the image's top edge facing in
             out += _rims(m, ho, pts, fill, di(ho.idx), lambda e, ho=ho: edge_wall(ho, e) == "")
+    ao_out = []
     if m.ao:
-        from .lighting import ao_svg  # late import: lighting imports render
+        from .lighting import ao_shape, ao_svg, ao_use, obj_shape  # late import: lighting imports render
 
-        out += ao_svg(m)
+        out += (ao_out := ao_svg(m))
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
     rings = list(wall_rings(m))
     ring_segs = [list(ring_segments(m, *ring)) for ring in rings]
@@ -606,12 +607,27 @@ def render_svg(
             )
 
     # object layers in document order; labels go on top of everything, lighting included, so they stay readable
-    labels = []
+    labels, aos = [], 0
+    # the drawn lines and areas not yet given their AO: it goes on top of them in one <use>, flushed only when an
+    # object lands on them (objects stay unshaded) and before the lighting
+    run = []
+
+    def flush():
+        nonlocal aos
+        if run and ao_out:
+            out.append(ao_use(aos, shapely.union_all(run, grid_size=geometry.GRID)))
+            aos += 1
+        run.clear()
+
     for lay in m.layers:
         if not lay.visible:
             continue
         out.append(f'<g data-layer="{escape(lay.id)}">' if editor else "<g>")
         for it in lay.items:
+            if isinstance(it, Obj) and run:
+                run[:] = [shapely.union_all(run)]  # collapsed, so many objects do not re-union every outline
+                if run[0].intersects(obj_shape(m, it)):
+                    flush()
             if isinstance(it, Area):
                 f, pts = fill(it.material, plane=True), shape(it)
                 if f and len(pts) >= 3:
@@ -625,10 +641,14 @@ def render_svg(
                     else:
                         out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}"/>')
                     out += _rims(m, it, pts, fill, di(it.idx))  # just outside the polygon
+                    if ao_out:
+                        run.append(ao_shape(m, it))
             elif isinstance(it, Line):
                 mat = m.materials.get(it.material)
                 if mat and mat.src:
                     out += _line_bands(m, it, fill, di(it.idx))
+                    if ao_out:
+                        run.append(ao_shape(m, it))
             elif isinstance(it, Obj):
                 out.append(_obj(m, it, href, di, drops))
             elif isinstance(it, Label):
@@ -639,6 +659,7 @@ def render_svg(
                     f"{escape(it.text)}</text>"
                 )
         out.append("</g>")
+    flush()
 
     drop = "".join(drops.values()) if drops else ""
     out.insert(
