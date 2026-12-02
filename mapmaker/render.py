@@ -45,10 +45,18 @@ def signed_area(pts) -> float:
     return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1])) / 2
 
 
-def _tangent(at, i):
-    """Catmull-Rom tangent at vertex i, from its neighbouring points (whatever their edges are). A per-vertex
-    corner mode would go here."""
-    return tuple((c - a) / 2 for a, c in zip(at(i - 1), at(i + 1)))
+def _tangents(at, i):
+    """Centripetal Catmull-Rom (alpha 0.5) tangents at both ends of edge i -> i+1, scaled to that edge's [0, 1]
+    parameter, from the neighbouring points (whatever their edges are). Knot gaps are sqrt(distance), so uneven edges
+    don't overshoot or loop. A zero-length neighbour edge (an open end repeats its point) borrows this edge's gap.
+    A per-vertex corner mode would go here."""
+    p0, p1, p2, p3 = at(i - 1), at(i), at(i + 1), at(i + 2)
+    gap = lambda a, b: math.hypot(b[0] - a[0], b[1] - a[1]) ** 0.5
+    d1 = gap(p1, p2) or 1
+    d0, d2 = gap(p0, p1) or d1, gap(p2, p3) or d1
+    m1 = tuple(d1 * ((b - a) / d0 - (c - a) / (d0 + d1) + (c - b) / d1) for a, b, c in zip(p0, p1, p2))
+    m2 = tuple(d1 * ((c - b) / d1 - (e - b) / (d1 + d2) + (e - c) / d2) for b, c, e in zip(p1, p2, p3))
+    return m1, m2
 
 
 def _smooth(pts, closed, n=8, curved=None):
@@ -69,7 +77,7 @@ def _smooth_cached(pts, closed, n, curved):
             out.append(tuple(pts[i]))
             src.append(i)
             continue
-        p1, p2, m1, m2 = at(i), at(i + 1), _tangent(at, i), _tangent(at, i + 1)
+        p1, p2, (m1, m2) = at(i), at(i + 1), _tangents(at, i)
         for k in range(n):
             t = k / n
             h00, h10, h01, h11 = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, 3 * t**2 - 2 * t**3, t**3 - t**2
@@ -79,10 +87,9 @@ def _smooth_cached(pts, closed, n, curved):
 
 
 def smooth(pts, closed, n=8, curved=None):
-    """A uniform Catmull-Rom curve through pts, n points per curved edge; `curved` (per edge, None = all) leaves
+    """A centripetal Catmull-Rom curve through pts, n points per curved edge; `curved` (per edge, None = all) leaves
     the other edges straight (one segment each). Interpolates every coordinate of each point tuple. Open ends
     repeat their end point."""
-    # shortcut: uniform (not centripetal) parametrisation can overshoot on very uneven edges; upgrade if caves loop
     return _smooth(pts, closed, n, curved)[0]
 
 

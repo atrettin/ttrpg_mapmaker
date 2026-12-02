@@ -26,7 +26,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - Terrain blending: `blend="0.5"` on `<area>` fades its edge over that many cells (a blurred mask), so it merges
   into the floor beneath. An edge `surface` stays sharp.
 - Line end caps: `fade="true"` on `<line>` fades both ends out (blurred centre-line mask; fade length ~ the band's widest width, not configurable). Toggle "Fade ends" in the inspector.
-- Curves: `smooth="true"` on `<room>`, `<area>` and `<line>` draws a Catmull-Rom curve through the vertices (caves,
+- Curves: `smooth="true"` on `<room>`, `<area>` and `<line>` draws a centripetal Catmull-Rom curve through the vertices (caves,
   round path bends). Smooth button / C key in the GUI (C while drawing makes the new shape smooth).
 - Per-edge settings: `<edge i="…">` children of rooms, holes, areas and lines override `smooth` and the edge's
   material (room/hole `wall` and `surface`, area `surface`, line `material` and `surface`); `wall=""` leaves an edge
@@ -97,7 +97,7 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Safari performance**: the GUI is much slower in Safari than in Chrome on lit maps (masks, clip paths and
   blend modes of the lighting overlay); profile there, maybe rasterise the lighting layer.
 - **Per-vertex corners**: a curved edge next to a straight one keeps a kink (intended, e.g. a bay window); a
-  per-vertex tangent mode (`<vertex i>`) would plug into `_tangent` in render.py and `smoothEdges` in manipulators.js.
+  per-vertex tangent mode (`<vertex i>`) would plug into `_tangents` in render.py and `smoothEdges` in manipulators.js.
 - **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.
 - **Multi-select, copy/paste.**
 - **Z-order buttons** (Forward, Backward, Front, Back) to reorder any element within its layer, rooms in `<base>`
@@ -126,8 +126,7 @@ Simplifications that work for now; revisit if they cause trouble.
 - `<edge i>` indices are positional: an agent that inserts or removes points must renumber them (the GUI does).
 - `check` tests hole vertices against the room's raw polygon, not its smooth curve, and doesn't detect holes that
   overlap each other or cross the room's outline between vertices ([model.py](../mapmaker/model.py)).
-- Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
-  ([render.py](../mapmaker/render.py)).
+- Smooth curves are drawn with 8 points per edge, however long the edge ([render.py](../mapmaker/render.py)).
 - A line with `ao_side` clips its AO to strips 2.5 cells wide beside each segment; where a line folds back closer than that
   with mixed left/right segments, one side's shading can reach the other arm.
 - A hole cuts only its own room's floor: in a merge group, another room's floor still shows through it.

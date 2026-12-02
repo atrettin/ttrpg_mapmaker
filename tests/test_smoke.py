@@ -541,7 +541,7 @@ def test_line_fade_with_tapered_points(tmp_path):
 def test_smooth_per_edge():
     pts = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
 
-    def catmull_rom(pts, n=8):  # the pre-edge formula
+    def catmull_rom(pts, n=8):  # the textbook uniform formula
         at = lambda i: pts[i % len(pts)]
         out = []
         for i in range(len(pts)):
@@ -557,7 +557,8 @@ def test_smooth_per_edge():
                 )
         return out
 
-    assert all(math.dist(a, b) < 1e-9 for a, b in zip(smooth(pts, True), catmull_rom(pts), strict=True))
+    sq = [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0)]  # equal edges: centripetal is the uniform curve
+    assert all(math.dist(a, b) < 1e-9 for a, b in zip(smooth(sq, True), catmull_rom(sq), strict=True))
     out = smooth(pts, True, curved=[True, False, True, True])
     assert len(out) == 25  # 8 + 1 + 8 + 8
     assert out[8] == (4.0, 0.0) and out[9] == (4.0, 3.0)  # edge 1 is one exact segment
@@ -747,3 +748,19 @@ def test_drop_shadow(tmp_path):
     assert svg().count(wrap) == n_screen
     edit(lib, '<class id="screen" blocks_movement="true"', '<class id="screen" shadow="false" blocks_movement="true"')
     assert "#drop" not in svg()
+
+
+def test_smooth_uneven_edges_do_not_overshoot():
+    # uniform Catmull-Rom gave a short edge after a long one a huge tangent: the curve bulged out (centripetal fixes it)
+    pts = [
+        (2.7, 38.15),
+        (3.5, 39.65),
+        (9.5, 40.35),
+        (15.5, 39.65),
+        (16.125, 39.125),
+        (16.375, 38.375),
+        (16.375, 38.125),
+    ]
+    curve = smooth(pts, False, curved=[True] * 5 + [False])
+    chord = shapely.LineString([pts[3], pts[4]])  # the 0.8-long edge after the 6-long one bulged ~0.26 off its chord
+    assert max(chord.distance(shapely.Point(p)) for p in curve[24:32]) < 0.12
