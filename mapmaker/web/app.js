@@ -94,7 +94,11 @@ async function editNow(path, mutate, view, group) {
   } finally { S.busy = false; }
 }
 const editEl = (path, loc, fn, group) =>
-  edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; }, refresh, group);
+  edit(path, doc => {
+    const el = find(doc, loc);
+    if (!el) { status('That element changed meanwhile; the edit was dropped.', true); return false; }
+    return fn(el, doc) ?? el;
+  }, refresh, group);
 const keepEdge = new WeakMap();  // element -> the edge to keep picked after an edit of it
 const editSel = (fn, group) => {
   if (!S.sel) return;
@@ -434,12 +438,16 @@ function renderPanels() {
   for (const l of layers.reverse()) row(l.getAttribute('name') || l.getAttribute('id') || 'layer', l.getAttribute('id'), l);
   row('Base (rooms & doors)', 'base', null);
 
-  // background
+  // background; a focused map-settings field keeps what is being typed / dragged (restored after the refill below)
+  const fa = document.activeElement, kept = fa?.closest('#map-props') && fa.matches('input[type=text], input[type=number]') ? fa.value : null;
   const bg = doc.querySelector('base > background');
   $('#bg-color').value = /^#[0-9a-f]{6}$/i.test(bg?.getAttribute('color') || '') ? bg.getAttribute('color') : '#000000';
-  const bgSel = $('#bg-material');
-  bgSel.replaceChildren(new Option('no texture', ''));
-  for (const [id, m] of Object.entries(S.info.materials)) bgSel.add(new Option(id, id));
+  const bgSel = $('#bg-material'), matIds = Object.keys(S.info.materials).join('\n');
+  if (bgSel.dataset.mats !== matIds) {
+    bgSel.dataset.mats = matIds;
+    bgSel.replaceChildren(new Option('no texture', ''));
+    for (const id of Object.keys(S.info.materials)) bgSel.add(new Option(id, id));
+  }
   bgSel.value = bg?.getAttribute('material') || '';
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
@@ -455,6 +463,7 @@ function renderPanels() {
     $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
     $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
   }
+  if (kept !== null) fa.value = kept;
 
   // materials
   const mats = $('#materials');
@@ -524,13 +533,19 @@ function pickMaterial(kind, id) {
   else renderPanels();
 }
 
-function field(parent, label, value, onChange, multiline = false) {
+// Mark an inspector input so renderInspector() can find it again (data-key) and tell unsaved typing from the
+// rendered value (data-orig); fn runs on change.
+function track(input, key, fn) {
+  input.dataset.key = key; input.dataset.orig = input.value;
+  input.onchange = () => { input.dataset.orig = input.value; fn(); };
+}
+function field(parent, label, value, onChange, multiline = false, key = label) {
   const l = document.createElement('label');
   l.innerHTML = '<span></span>';
   l.firstChild.textContent = label;
   const input = document.createElement(multiline ? 'textarea' : 'input');
   input.value = value ?? '';
-  input.onchange = () => onChange(input.value);
+  track(input, key, () => onChange(input.value));
   l.appendChild(input);
   parent.appendChild(l);
   return l;
@@ -564,16 +579,20 @@ const ATTRS = {
   class: { type: 'class' },
   desc: { type: 'text', multiline: true },
   edges: { type: 'text', clear: 'all edges' },
+  id: { type: 'text', label: 'id (optional)' }, link: { type: 'text', label: 'link (optional)' }, points: { type: 'text' },
+  from: { type: 'text' }, to: { type: 'text' }, text: { type: 'text' },
+  merge: { type: 'text', label: 'merge (group name)' },
 };
-// Which attributes each element's inspector offers even when absent (present ones always show, in file order).
+// The element inspector's controls, in this fixed order (identity, geometry, materials, appearance, lighting, flags,
+// link, desc); every one is always shown, the unset ones greyed. Other present attributes follow, sorted by name.
 const SHOWN = {
-  room: ['floor', 'wall', 'surface', 'ambient', 'blend', 'flip', 'smooth', 'ao_side', 'desc'],
-  hole: ['wall', 'surface', 'smooth', 'ao_side', 'desc'],
-  area: ['material', 'surface', 'blend', 'smooth', 'desc'],
-  line: ['material', 'width', 'surface', 'flip', 'smooth', 'fade', 'blocks_sight', 'ao_side', 'desc'],
-  door: ['kind', 'desc'],
-  obj: ['class', 'x', 'y', 'rot', 'scale', 'flip', 'desc'],
-  label: ['x', 'y', 'text', 'size'],
+  room: ['id', 'points', 'floor', 'wall', 'surface', 'edges', 'merge', 'blend', 'smooth', 'flip', 'ambient', 'ao_side', 'link', 'desc'],
+  hole: ['id', 'points', 'wall', 'surface', 'edges', 'smooth', 'ao_side', 'link', 'desc'],
+  area: ['id', 'points', 'material', 'surface', 'edges', 'blend', 'smooth', 'link', 'desc'],
+  line: ['id', 'points', 'material', 'width', 'surface', 'edges', 'fade', 'smooth', 'flip', 'blocks_sight', 'ao_side', 'link', 'desc'],
+  door: ['id', 'kind', 'from', 'to', 'link', 'desc'],
+  obj: ['id', 'class', 'x', 'y', 'rot', 'scale', 'flip', 'link', 'desc'],  // then the variant picker and Shadow
+  label: ['id', 'text', 'x', 'y', 'size', 'link', 'desc'],
 };
 const UNSET = '\u0000unset';
 const sameVal = (a, b) => (a === b) || (a !== '' && b !== '' && Math.abs(+a - +b) < 1e-3);
@@ -585,13 +604,14 @@ function control(box, a, cur, onSet, o = {}) {
   const sp = { ...ATTRS[a], ...o }, type = sp.type || 'text', label = sp.label ?? a;
   const def = sp.def ?? null, shown = cur ?? sp.inherit ?? def;
   const commit = v => onSet(sp.inherit == null && !sp.unset && def !== null && sameVal(v, def) ? null : v);  // with an `unset` option, only it removes
-  const resettable = cur !== null && (sp.inherit != null || (def !== null && type !== 'bool'));
+  const capable = sp.inherit != null || (def !== null && type !== 'bool');  // can have a reset button (disabled while unset)
+  const resettable = capable;
   const head = parent => {  // label text, plus the reset button
     parent.innerHTML = '<span></span>';
     parent.firstChild.append(label);
     if (resettable) {
       const r = button(parent.firstChild, '↺', ev => { ev.preventDefault(); onSet(null); });
-      r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : `Reset to the default (${def})`;
+      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : `Reset to the default (${def})`;
     }
     parent.title = sp.tip || '';
     return parent;
@@ -600,41 +620,40 @@ function control(box, a, cur, onSet, o = {}) {
   if (type === 'bool') {
     l.className = 'check';
     const c = document.createElement('input'); c.type = 'checkbox'; c.checked = shown === 'true';
+    c.dataset.key = a;
     c.onchange = () => commit(String(c.checked));
     l.append(c, ` ${label}`);
     if (resettable) {
       const r = button(l, '↺', ev => { ev.preventDefault(); onSet(null); });
-      r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : 'Reset to the default';
+      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inherit}` : 'Reset to the default';
     }
-    l.classList.toggle('unset', cur === null && sp.inherit != null);
   } else if (type === 'num') {
     head(l);
     const row = div(l, 'ctl'), ranged = sp.min != null && sp.max != null;
     const num = document.createElement('input'); num.type = 'number'; num.step = 'any';
     num.value = shown ?? ''; num.placeholder = shown ?? '';
-    num.onchange = () => {
+    track(num, a, () => {
       if (num.value === '') return onSet(null);
       if (!isFinite(+num.value) || (sp.positive && !(+num.value > 0))) { status(`${a} must be a ${sp.positive ? 'positive ' : ''}number.`, true); return renderPanels(); }
       commit(String(+num.value));
-    };
+    });
     if (ranged) {  // moving it only shows the value; releasing commits (one edit, not one per input event)
       const r = document.createElement('input'); r.type = 'range';
       r.min = sp.min; r.max = sp.max; r.step = sp.step; r.value = shown ?? sp.min;
       r.oninput = () => { num.value = r.value; };
-      r.onchange = () => commit(String(+r.value));
+      track(r, `${a}:range`, () => commit(String(+r.value)));
       row.appendChild(r);
     }
     row.appendChild(num);
-    row.classList.toggle('unset', cur === null && sp.inherit != null);
   } else if (type === 'text') {
     head(l);
     const input = document.createElement(sp.multiline ? 'textarea' : 'input');
     input.value = cur ?? '';
-    input.onchange = () => onSet(input.value === '' && !sp.clear ? null : input.value);  // `clear`: "" is a value
+    track(input, a, () => onSet(input.value === '' && !sp.clear ? null : input.value));  // `clear`: "" is a value
     l.appendChild(input);
-    if (sp.clear && cur !== null) {
+    if (sp.clear) {
       const x = button(l.firstChild, `× ${sp.clear}`, ev => { ev.preventDefault(); onSet(null); });
-      x.className = 'inline'; x.title = `Remove ${a}`;
+      x.className = 'inline'; x.title = `Remove ${a}`; x.disabled = cur === null;
     }
   } else {  // enum, mat, class: a dropdown
     head(l);
@@ -645,9 +664,15 @@ function control(box, a, cur, onSet, o = {}) {
     for (const v of opts) sel.add(new Option(v, v));
     const cv = cur === null ? (sp.unset ? UNSET : shown ?? '') : cur;
     if (![...sel.options].some(x => x.value === cv)) sel.add(new Option(cv, cv));
-    sel.value = cv;
+    sel.value = cv; sel.dataset.key = a;
     sel.onchange = () => (sel.value === UNSET ? onSet(null) : commit(sel.value));
     l.appendChild(sel);
+  }
+  l.classList.toggle('unset', cur === null);  // greyed: default / inherited value
+  if (sp.disabled) {
+    l.classList.add('off');
+    l.querySelectorAll('input, select, textarea, button').forEach(x => { x.disabled = !(x.matches('button.inline') && cur !== null); });  // ↺ can still clear a set value
+    l.title = sp.disabled;
   }
   box.appendChild(l);
   return l;
@@ -658,15 +683,40 @@ const setter = (loc, a) => v => editEl(S.mapPath, loc, e => { v === null ? e.rem
 // The Shadow section. get(a) -> the attribute's value or null; set(a) -> its onSet; inherited: for an object, the
 // class's values by attribute (they show greyed until overridden); otherwise `blocksMovement` is the default of `shadow`.
 const SHADOW_ATTRS = ['shadow', 'shadow_opacity', 'shadow_blur', 'shadow_distance', 'shadow_angle'];
-function shadowSection(box, get, set, inherited, blocksMovement) {
+function shadowSection(box, get, set, inherited, blocksMovement, off) {
   sub(box, 'Shadow');
+  const on = (get('shadow') ?? (inherited ? inherited.shadow : String(blocksMovement))) === 'true';
   for (const a of SHADOW_ATTRS) {
-    control(box, a, get(a), set(a), inherited ? { inherit: inherited[a] } : a === 'shadow' ? { def: String(blocksMovement) } : {});
+    const o = inherited ? { inherit: inherited[a] } : a === 'shadow' ? { def: String(blocksMovement) } : {};
+    if (off) o.disabled = off;
+    else if (a !== 'shadow' && !on) o.disabled = 'Shadow is off';
+    control(box, a, get(a), set(a), o);
   }
 }
 
+// Rebuild the inspector, keeping the scroll offset and the focused control (by data-key, with its caret). Always
+// rebuild, so every control writes through a fresh locator; a focused field's unsaved typing is carried over while
+// the same thing stays selected. Only a slider that is mid-drag is left alone (a rebuild would end the drag).
 function renderInspector() {
-  const box = $('#inspector');
+  const right = $('#right'), box = $('#inspector'), ae = document.activeElement;
+  const sig = `${S.sel ? S.sel.idx : ''}|${S.sel?.edge ?? ''}|${S.selClass ?? ''}`;
+  const inBox = box.contains(ae) && ae.dataset.key;
+  const unsaved = inBox && sig === box.dataset.sig && ae.dataset.orig !== undefined && ae.value !== ae.dataset.orig;
+  if (unsaved && ae.type === 'range') return;
+  const top = right.scrollTop;
+  const caret = inBox && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;
+  buildInspector(box);
+  box.dataset.sig = sig;
+  right.scrollTop = top;
+  const again = inBox && [...box.querySelectorAll('[data-key]')].find(x => x.dataset.key === ae.dataset.key);
+  if (again && !again.disabled) {
+    if (unsaved) again.value = ae.value;  // its data-orig stays the file's value, so blur / Enter still commits
+    again.focus({ preventScroll: true });
+    if (caret) try { again.setSelectionRange(...caret); } catch {}
+  }
+}
+
+function buildInspector(box) {
   box.replaceChildren();
   const el = S.sel && elAt(S.sel.idx);
   $('#map-props').hidden = !!(el || S.selClass);
@@ -677,29 +727,30 @@ function renderInspector() {
   h.textContent = `<${el.tagName}>`;
   box.appendChild(h);
   const loc = locator(el);
-  const sides = aoSides(el), tag = el.tagName;
-  const shown = (SHOWN[tag] || []).filter(a => a !== 'ao_side' || sides);
-  for (const a of [...el.getAttributeNames(), ...shown.filter(a => !el.hasAttribute(a))]) {
-    if (a === 'variant' && (S.info.classes[el.getAttribute('class')]?.sprites[0]?.variants.length ?? 0) > 1) continue;  // the picker below
-    if (tag === 'obj' && SHADOW_ATTRS.includes(a)) continue;  // the Shadow section below
+  const sides = aoSides(el), tag = el.tagName, list = SHOWN[tag] || [];
+  for (const a of list) {
     const o = {};
-    if (a === 'ao_side') Object.assign(o, sides ? { options: sides, tip: 'Which side it darkens (ambient occlusion): a raised stage is "outside"; left/right on a line is relative to its direction of travel' } : { type: 'text' });
+    if (a === 'ao_side') {
+      o.options = AO_SIDES[tag];
+      o.tip = 'Which side it darkens (ambient occlusion): a raised stage is "outside"; left/right on a line is relative to its direction of travel';
+      if (!sides) o.disabled = 'A line casts ambient occlusion only if it blocks sight';
+    }
+    if (a === 'blend' && tag === 'room' && !el.hasAttribute('merge')) o.disabled = 'blend fades a merged room into its group: set merge first';
     if (a === 'ambient') o.inherit = mapDoc().documentElement.getAttribute('ambient') ?? '1';
     if (a === 'wall' && tag === 'hole') Object.assign(o, { none: 'abyss (no wall)', unset: "room's wall" });
     if (a === 'wall' && tag === 'room') o.unset = 'no wall';  // a room without walls has no wall attribute
-    if (a === 'desc' && !el.hasAttribute('desc')) o.label = 'desc (optional)';
-    if (!ATTRS[a]) o.type = 'text';
+    if (a === 'desc') o.label = 'desc (optional)';
     control(box, a, el.getAttribute(a), setter(loc, a), o);
   }
-  field(box, 'add attribute (name=value)', '', v => {
-    const m = v.match(/^\s*([A-Za-z_][\w.-]*)\s*=\s*(.*)$/);
-    if (m) editEl(S.mapPath, loc, e => e.setAttribute(m[1], m[2]));  // name= sets it empty (wall="" on a hole)
-    else status('Write it as name=value', true);
-  });
-  if (el.hasAttribute('link')) {
-    const b = button(box, `Go to ${el.getAttribute('link')} →`, () => followLink(el));
-    b.title = 'Open the linked map (or double-click the element)';
-  }
+  const handled = new Set([...list, ...(tag === 'obj' ? ['variant', ...SHADOW_ATTRS] : [])]);
+  const others = el.getAttributeNames().filter(a => !handled.has(a)).sort();
+  sub(box, 'Other attributes');
+  if (!others.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'None.'; box.appendChild(p); }
+  for (const a of others) control(box, a, el.getAttribute(a), setter(loc, a), { type: 'text' });
+  const link = el.getAttribute('link');
+  const go = button(box, link ? `Go to ${link} →` : 'Go to link →', () => followLink(el));
+  go.disabled = !link;
+  go.title = link ? 'Open the linked map (or double-click the element)' : 'Set link to make this a door to another map';
   if (SHAPES.includes(el.tagName)) {
     const p = document.createElement('p');
     p.className = 'hint';
@@ -709,19 +760,19 @@ function renderInspector() {
   if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
     const vs = k?.sprites[0]?.variants || [];
-    if (vs.length > 1) {  // pin this instance to one variant, or let it pick (auto)
-      sub(box, 'variant');
-      const grid = div(box, 'variants'), pin = el.getAttribute('variant');
-      const auto = button(grid, 'auto', () => editSel(e => setAttrs(e, { variant: null })));
-      auto.title = 'Pick a variant automatically from the position';
-      auto.classList.toggle('active', pin === null);
-      vs.forEach((src, i) => thumb(grid, src, `variant ${i}`, String(i) === pin,
-        () => editSel(e => setAttrs(e, { variant: String(i) }))));
-    }
-    if (k) shadowSection(box, a => el.getAttribute(a), a => setter(loc, a),
-      Object.fromEntries(SHADOW_ATTRS.map(a => [a, a === 'shadow' ? String(k.shadow) : String(+(+k[a]).toFixed(3))])));
-    if (k) button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
-    else sub(box, `Unknown class "${id}"`);
+    sub(box, 'variant');  // pin this instance to one variant, or let it pick (auto); a fixed slot even for one variant
+    const grid = div(box, 'variants'), pin = el.getAttribute('variant');
+    const auto = button(grid, 'auto', () => editSel(e => setAttrs(e, { variant: null })));
+    auto.title = vs.length > 1 ? 'Pick a variant automatically from the position' : 'This class has a single variant';
+    auto.disabled = vs.length < 2 && pin === null;  // a stale pin can still be cleared
+    auto.classList.toggle('active', pin === null);
+    if (vs.length > 1) vs.forEach((src, i) => thumb(grid, src, `variant ${i}`, String(i) === pin,
+      () => editSel(e => setAttrs(e, { variant: String(i) }))));
+    const inh = k ? Object.fromEntries(SHADOW_ATTRS.map(a => [a, a === 'shadow' ? String(k.shadow) : String(+(+k[a]).toFixed(3))])) : {};
+    shadowSection(box, a => el.getAttribute(a), a => setter(loc, a), inh, false, k ? null : `Unknown class "${id}"`);
+    const edit = button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
+    edit.disabled = !k;
+    if (!k) edit.title = `Unknown class "${id}"`;
   }
 }
 
@@ -770,12 +821,13 @@ function renderEdge(box, el, i) {
     control(box, a, e?.getAttribute(a) ?? null, v => editEdge(i, { [a]: v }),
       { type: 'mat', unset: `inherit (${own === null ? 'default' : own || 'none'})`, none: none ? 'none' : undefined });
   }
-  if (aoSides(el)) {
+  if (AO_SIDES[el.tagName]) {  // per element type; greyed for a line that doesn't block sight
     control(box, 'ao_side', e?.getAttribute('ao_side') ?? null, v => editEdge(i, { ao_side: v }),
-      { options: aoSides(el), unset: `inherit (${el.getAttribute('ao_side') ?? 'both'})` });
+      { options: AO_SIDES[el.tagName], unset: `inherit (${el.getAttribute('ao_side') ?? 'both'})`,
+        disabled: aoSides(el) ? undefined : 'A line casts ambient occlusion only if it blocks sight' });
   }
-  field(box, 'desc (optional)', e?.getAttribute('desc'), v => editEdge(i, { desc: v || null }), true);
-  if (e) button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); }));
+  control(box, 'desc', e?.getAttribute('desc') ?? null, v => editEdge(i, { desc: v }), { label: 'desc (optional)' });
+  button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); })).disabled = !e;
   button(box, 'Delete edge (Del)', deleteEdge).className = 'danger';
 }
 
@@ -910,14 +962,12 @@ function renderClass(box, id) {
       if (S.stampClass === id) S.stampClass = v;
     }, doc => { const os = objsOf(doc, id); os.forEach(o => o.setAttribute('class', v)); return os.length > 0; });
   });
-  field(box, 'desc', cel.getAttribute('desc'), v => set({ desc: v }), true);
+  control(box, 'desc', cel.getAttribute('desc'), v => set({ desc: v }));
   for (const a of ['blocks_movement', 'blocks_sight']) control(box, a, cel.getAttribute(a), v => set({ [a]: v }));
   const sp = cel.getElementsByTagName('sprite')[0];
-  if (sp) {
-    for (const [a, label] of [['w', 'width (cells)'], ['h', 'height (cells)']]) {
-      control(box, a, sp.getAttribute(a), v => editClass(id, c => setAttrs(c.getElementsByTagName('sprite')[0], { [a]: v })),
-        { type: 'num', label, min: 0.1, max: 6, step: 0.05, def: '1', positive: true });
-    }
+  for (const [a, label] of [['w', 'width (cells)'], ['h', 'height (cells)']]) {  // greyed without a sprite
+    control(box, a, sp?.getAttribute(a) ?? null, v => editClass(id, c => setAttrs(c.getElementsByTagName('sprite')[0], { [a]: v })),
+      { type: 'num', label, min: 0.1, max: 6, step: 0.05, def: '1', positive: true, disabled: sp ? undefined : 'This class has no sprite' });
   }
   shadowSection(box, a => cel.getAttribute(a), a => v => set({ [a]: v }), null, cel.getAttribute('blocks_movement') === 'true');
 
@@ -941,17 +991,18 @@ function renderClass(box, id) {
   hint.textContent = 'Instances without a variant pin re-pick when the number of variants changes.';
   box.appendChild(hint);
 
-  if (k.light || Object.keys(k.props).length) sub(box, 'Other (edit in the XML)');
+  sub(box, 'Other (edit in the XML)');
+  if (!k.light && !Object.keys(k.props).length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'None.'; box.appendChild(p); }
   if (k.light) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = `light: radius ${k.light.radius}, ${k.light.color}`; box.appendChild(p); }
   for (const [key, val] of Object.entries(k.props)) {
     const p = document.createElement('p'); p.className = 'hint'; p.textContent = `${key}: ${val}`; box.appendChild(p);
   }
+  const used = objsOf(mapDoc(), id).length;
   const del = button(box, 'Delete class', () => {
-    const n = objsOf(mapDoc(), id).length;
-    if (n) return status(`${n} instance(s) on this map use "${id}"; delete them first.`, true);
     if (confirm(`Delete class "${id}"? Its image files stay in assets/.`)) editClass(id, c => { c.remove(); });
   });
-  del.className = 'danger';
+  del.className = 'danger'; del.disabled = used > 0;
+  del.title = used ? `${used} instance(s) on this map use "${id}"; delete them first.` : '';
 }
 
 // ---------- tools ----------

@@ -58,6 +58,10 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   the PNG but not into the `.dd2vtt` image. GUI: a Shadow section in the class and object inspectors.
 - Typed inspector widgets: one attribute-type table in app.js drives checkbox / slider + number / dropdown /
   colour / text controls in the element and class inspectors; sliders commit on release.
+- Stable inspector: each element type has one fixed control order (`SHOWN` in app.js), every control is always shown
+  (unset ones greyed, not-applicable ones disabled with a tooltip, never hidden), unlisted attributes sit in a sorted
+  "Other attributes" block (the old "add attribute" field is gone). Re-renders keep the scroll offset and the focused
+  control (caret too) and skip rebuilding while a focused field holds unsaved typing.
 
 - Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
   pillar, in the dd2vtt walls too); `wall=""` makes an abyss whose `surface` is a rim. Hole tool (H) in the GUI;
@@ -116,6 +120,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 
 ## Known shortcuts
 Simplifications that work for now; revisit if they cause trouble.
+- Inspector: unsaved typing in a field survives re-renders only while the selection keeps its index; an agent edit that
+  inserts or removes an earlier element resets the field to the file's value.
 - Mitres are clipped at 4× the offset, so very sharp corners look cut off ([render.py](../mapmaker/render.py)).
 - A shared wall's core is drawn once per room (invisible, but the dd2vtt export also lists it twice).
 - A T-junction (a room corner touching another room's wall) isn't joined: the corner's mitre just sits on top of the

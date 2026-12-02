@@ -99,6 +99,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 #inspector .ctl { display: flex; align-items: center; gap: 4px; }
 #inspector .ctl input[type=range] { flex: 1; min-width: 0; padding: 0; }
 #inspector .ctl input[type=number] { flex: none; width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
-#inspector .unset input[type=range], #inspector label.check.unset { opacity: .55; }  /* inherited from the class / map */
+#inspector label.unset input, #inspector label.unset select, #inspector label.unset textarea, #inspector label.check.unset { opacity: .55; }  /* default / inherited, not set here */
+#inspector label.off { opacity: .45; }  /* does not apply right now (tooltip says why) */
 #inspector label.check span, #inspector label span button.inline { margin-left: 4px; }
 #inspector label.check button.inline { font-size: 10px; padding: 0 4px; margin-left: auto; }
