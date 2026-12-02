@@ -9,18 +9,25 @@
 export const fmt = v => String(+(+v).toFixed(3));
 export const parsePts = s => (s || '').trim().split(/\s+/).filter(Boolean).map(p => p.split(',').map(Number));
 export const fmtPts = pts => pts.map(p => p.map(fmt).join(',')).join(' ');  // keeps a line point's width (x,y,w)
-// Same as render._smooth: a uniform Catmull-Rom curve, n points per curved edge; `curved` (per edge, null = all)
+// Same as render._smooth: a centripetal Catmull-Rom curve, n points per curved edge; `curved` (per edge, null = all)
 // leaves the other edges straight (one segment). Every coordinate is interpolated. Returns {pts, src}: src[j] is
 // the element edge (point i -> i+1) that output edge j belongs to.
 export function smoothEdges(pts, closed, curved = null, n = 8) {
   const m = pts.length;
   if (m < (closed ? 3 : 2)) return { pts, src: pts.slice(closed ? 0 : 1).map((_, i) => i) };
   const at = i => pts[closed ? ((i % m) + m) % m : Math.max(0, Math.min(m - 1, i))];
-  const tangent = i => at(i).map((_, j) => (at(i + 1)[j] - at(i - 1)[j]) / 2);  // a per-vertex corner mode goes here
+  const gap = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]) ** 0.5;
+  // centripetal tangents at both ends of edge i, as render._tangents; a per-vertex corner mode goes here
+  const tangents = i => {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)], d1 = gap(p1, p2) || 1;
+    const d0 = gap(p0, p1) || d1, d2 = gap(p2, p3) || d1;
+    return [p1.map((b, j) => d1 * ((b - p0[j]) / d0 - (p2[j] - p0[j]) / (d0 + d1) + (p2[j] - b) / d1)),
+      p2.map((c, j) => d1 * ((c - p1[j]) / d1 - (p3[j] - p1[j]) / (d1 + d2) + (p3[j] - c) / d2))];
+  };
   const out = [], src = [];
   for (let i = 0; i < (closed ? m : m - 1); i++) {
     if (curved && !curved[i]) { out.push(pts[i]); src.push(i); continue; }
-    const p1 = at(i), p2 = at(i + 1), m1 = tangent(i), m2 = tangent(i + 1);
+    const p1 = at(i), p2 = at(i + 1), [m1, m2] = tangents(i);
     for (let k = 0; k < n; k++) {
       const t = k / n, h00 = 2 * t ** 3 - 3 * t ** 2 + 1, h10 = t ** 3 - 2 * t ** 2 + t, h01 = 3 * t ** 2 - 2 * t ** 3, h11 = t ** 3 - t ** 2;
       out.push(p1.map((a, j) => h00 * a + h10 * m1[j] + h01 * p2[j] + h11 * m2[j]));
@@ -86,10 +93,12 @@ export const manipulators = {
       const pts = parsePts(el.getAttribute('points'));
       const closed = el.tagName !== 'line';
       const hs = pts.map(([x, y], i) => ({ id: `v${i}`, x, y }));
-      const n = closed ? pts.length : pts.length - 1;
-      for (let i = 0; i < n; i++) {  // midpoints: drag to insert a vertex
+      const n = closed ? pts.length : pts.length - 1, c = curvedOf(el);
+      const { pts: cv, src } = smoothEdges(pts, closed, c);
+      for (let i = 0; i < n; i++) {  // midpoints (on the curve, for a curved edge): drag to insert a vertex
         const [a, b] = [pts[i], pts[(i + 1) % pts.length]];
-        hs.push({ id: `m${i}`, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, minor: true });
+        const mid = (c[i] && cv[src.indexOf(i) + 4]) || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];  // t = 0.5 of n = 8 (a 2-point room isn't smoothed)
+        hs.push({ id: `m${i}`, x: mid[0], y: mid[1], minor: true });
       }
       return hs;
     },

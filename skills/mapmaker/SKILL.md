@@ -75,7 +75,10 @@ Library definitions:
     <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->
     <variant src="assets/chair_b.png"/>
   </sprite>
-  <light radius="4" color="#ffcc88"/>                 <!-- optional; lights the render when ambient < 1, exported to .dd2vtt -->
+  <!-- Drop shadow (default: on when blocks_movement): shadow="true|false", shadow_opacity 0-1 (0.5), shadow_blur
+       cells (0.06), shadow_distance cells (0.085), shadow_angle degrees (45 = down-right, 90 = down). An <obj> may
+       set any of these too and wins over its class. Not in the .dd2vtt image. -->
+  <light radius="4" color="#ffcc88" intensity="1"/>   <!-- optional (color white, intensity 0-2 default 1); lights the render when ambient < 1, exported to .dd2vtt -->
   <prop key="material">velvet</prop>                  <!-- free-form notes -->
 </class>
 ```
@@ -142,10 +145,15 @@ Library definitions:
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
   street, a yard: lanterns outside a building); abyss holes (`wall=""`) stay dark either way, while a walled hole on lit ground is outdoors (an inner courtyard: lit, at the background's `ambient`). Shadows have soft edges and a weak fill light bounced off nearby walls, so they are never fully black. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
-  VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
+  VTT lights it from the exported lights and the map's ambient; per-room, hole, line and background levels are not exported).
+  `ambient` on a `<hole>` sets the light level of the hole's area (default: the room's; a stair well down into a
+  cellar: `<hole ambient="0.3">`), and everything drawn over the hole gets that level too (stairs, a bridge: the
+  darkness works by region). `ambient` on a `<line>` sets its level over its whole band, whatever lies beneath
+  (a bright bridge over a dark hole: set `ambient` on the bridge line; later lines cover earlier ones). Lights still
+  add on top of all of these.
 - **Ambient occlusion**: `ao` on `<map>` (0 to 1, default 0 = off, try 0.4) darkens floors near walls, closed doors
-  and `blocks_sight` objects, more in corners and narrow gaps. It works at any `ambient`; objects drawn on the floor
-  are not shaded. `ao_side` on a `<room>`, `<hole>` or `<edge i>` (`both` default, `outside`, `inside`, `none`; relative to
+  and `blocks_sight` objects, more in corners and narrow gaps. It works at any `ambient`. `<line>` and `<area>`
+  (paths, stairs with their side strips, rugs) are shaded like the floor they lie on; `<obj>` sprites are not. `ao_side` on a `<room>`, `<hole>` or `<edge i>` (`both` default, `outside`, `inside`, `none`; relative to
   the polygon, an `<edge>` overrides its element) limits the shading from those walls to one side: a raised stage in
   a hall is `ao_side="outside"` (shades the hall floor, not its own top); `none` turns it off for those walls. On a
   hole, `inside` only shows where something lit lies inside it (a courtyard on lit ground, an area or line).
@@ -160,6 +168,8 @@ Library definitions:
   objects outside rooms, so verify layouts by reasoning over coordinates (sprite size = footprint).
 - Any element may have an `id`. On `<obj>` everything except `class`, `x`, `y` is optional (`rot` defaults to 0).
 - Writing the whole file is fine; the GUI reloads after any change and recovers on its next poll if it caught a half-written file.
+- `<obj>` may override its class's light: `light="false"` turns this instance's light off, `light_radius` (> 0), `light_color` (`#rrggbb`), `light_intensity` (0-2). `light="true"` on a class without `<light>` is a `check` error (add the `<light>` to the class). Intensity scales the light's cut into the darkness (above 1 only brightens the glow) and is exported as the `.dd2vtt` light `intensity`.
+- `<obj>` may override its class's drop shadow with `shadow`, `shadow_opacity`, `shadow_blur`, `shadow_distance`, `shadow_angle` (ranges: opacity 0-1, the rest >= 0; `check` errors otherwise).
 - `variant="N"` on an `<obj>` pins a specific variant (0-based). Optional: `scale`, `flip="true"` (mirror), `id`.
 - **Not supported yet** (check rejects them): `extends` other than `object`, `<param>`, `if=`, area/line inside a class,
   unknown `<obj>` attributes. Don't invent attributes. Unknown elements are ignored with a warning.

@@ -1,3 +1,4 @@
+import base64
 import json
 import math
 import re
@@ -541,7 +542,7 @@ def test_line_fade_with_tapered_points(tmp_path):
 def test_smooth_per_edge():
     pts = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
 
-    def catmull_rom(pts, n=8):  # the pre-edge formula
+    def catmull_rom(pts, n=8):  # the textbook uniform formula
         at = lambda i: pts[i % len(pts)]
         out = []
         for i in range(len(pts)):
@@ -557,7 +558,8 @@ def test_smooth_per_edge():
                 )
         return out
 
-    assert all(math.dist(a, b) < 1e-9 for a, b in zip(smooth(pts, True), catmull_rom(pts), strict=True))
+    sq = [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0)]  # equal edges: centripetal is the uniform curve
+    assert all(math.dist(a, b) < 1e-9 for a, b in zip(smooth(sq, True), catmull_rom(sq), strict=True))
     out = smooth(pts, True, curved=[True, False, True, True])
     assert len(out) == 25  # 8 + 1 + 8 + 8
     assert out[8] == (4.0, 0.0) and out[9] == (4.0, 3.0)  # edge 1 is one exact segment
@@ -747,3 +749,219 @@ def test_drop_shadow(tmp_path):
     assert svg().count(wrap) == n_screen
     edit(lib, '<class id="screen" blocks_movement="true"', '<class id="screen" shadow="false" blocks_movement="true"')
     assert "#drop" not in svg()
+
+
+def test_smooth_uneven_edges_do_not_overshoot():
+    # uniform Catmull-Rom gave a short edge after a long one a huge tangent: the curve bulged out (centripetal fixes it)
+    pts = [
+        (2.7, 38.15),
+        (3.5, 39.65),
+        (9.5, 40.35),
+        (15.5, 39.65),
+        (16.125, 39.125),
+        (16.375, 38.375),
+        (16.375, 38.125),
+    ]
+    curve = smooth(pts, False, curved=[True] * 5 + [False])
+    chord = shapely.LineString([pts[3], pts[4]])  # the 0.8-long edge after the 6-long one bulged ~0.26 off its chord
+    assert max(chord.distance(shapely.Point(p)) for p in curve[24:32]) < 0.12
+
+
+def test_drop_shadow_params(tmp_path):
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    svg = lambda: render_svg(load(mp)[0], lambda p: p.name)
+    filters = lambda s: re.findall(
+        r'<filter id="(drop[^"]*)".*?dx="([^"]+)" dy="([^"]+)" stdDeviation="([^"]+)".*?flood-opacity="([^"]+)"', s
+    )
+    # defaults reproduce the old fixed look
+    assert filters(svg()) == [("drop", "0.06", "0.06", "0.06", "0.5")]
+    # class params: angle 90 = straight down, distance 0.2
+    edit(
+        lib,
+        '<class id="chair" blocks_movement="true"',
+        '<class id="chair" shadow_angle="90" shadow_distance="0.2" shadow_opacity="0.8" shadow_blur="0.1" blocks_movement="true"',
+    )
+    s = svg()
+    ids = {f[0]: f[1:] for f in filters(s)}
+    assert len(ids) == 2 and ("0", "0.2", "0.1", "0.8") in ids.values()  # chair look + the screen's default look
+    # an obj override wins and gets its own filter; the same override twice shares one
+    txt = re.sub(r'(<obj [^>]*class="chair")', r'\1 shadow_angle="0" shadow_opacity="0.3"', mp.read_text(), count=2)
+    assert txt.count('shadow_angle="0"') == 2
+    mp.write_text(txt)
+    s = svg()
+    assert len(filters(s)) == 3 and any(f[1:] == ("0.2", "0", "0.1", "0.3") for f in filters(s))
+    for fid, *_ in filters(s):
+        assert s.count(f'<filter id="{fid}"') == 1
+    # instance shadow="false" turns it off
+    mp.write_text(mp.read_text().replace('shadow_angle="0"', 'shadow="false" shadow_angle="0"', 1))
+    assert svg().count('filter="url(#drop') == s.count('filter="url(#drop') - 1
+
+
+def test_check_rejects_bad_shadow_values(tmp_path):
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    edit(
+        lib,
+        '<class id="chair" blocks_movement="true"',
+        '<class id="chair" shadow_opacity="1.5" shadow_blur="-1" shadow_distance="inf" blocks_movement="true"',
+    )
+    mp.write_text(mp.read_text().replace("<obj ", '<obj shadow_angle="x" ', 1))
+    errs = load(mp)[1].errors
+    assert sum("shadow_" in e for e in errs) == 4
+
+
+def test_dd2vtt_image_has_no_drop_shadow(tmp_path):
+    m = load(copy_example(tmp_path))[0]
+    assert render_png(m, lighting=False) != render_png(m, lighting=False, shadows=False)
+    assert "drop" not in render_svg(m, lambda p: p.name, shadows=False)
+    img = Image.open(BytesIO(base64.b64decode(to_dd2vtt(m)["image"])))
+    assert img.tobytes() == Image.open(BytesIO(render_png(m, lighting=False, shadows=False))).tobytes()
+
+
+def _lit_map(tmp_path, name="h"):
+    """make(map_attrs, hole_attrs, layer): a 12x12 room (brick walls) with a 4x4 hole, rendered at 50 px per cell;
+    returns (model, report, pixel(x, y) in cells)."""
+    mp = copy_example(tmp_path).with_name(f"{name}.map.xml")
+
+    def make(attrs="", hole="", layer="", bg=""):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50"{attrs}><include src="library.xml"/><base>{bg}'
+            f'<room floor="carpet" wall="brick" points="0,0 12,0 12,12 0,12"><hole {hole} points="4,4 8,4 8,8 4,8"/></room>'
+            f'</base><layer id="l">{layer}</layer></map>'
+        )
+        m, r = load(mp)
+        assert r.errors == [], r.errors
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return m, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    return make
+
+
+def test_hole_ambient(tmp_path):
+    make = _lit_map(tmp_path)
+    stairs = '<line material="stairs" width="1.4" points="6,3 6,9"/>'
+    at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
+    m, base = make(' ambient="0.8"', 'wall="brick"', stairs)
+    assert at(m, 6, 6) == [0.8]
+    m, px = make(' ambient="0.8"', 'wall="brick" ambient="0.2"', stairs)
+    assert at(m, 6, 6) == [0.2] and at(m, 2, 2) == [0.8]
+    assert px(6, 6) < base(6, 6) and px(6, 3.4) == base(6, 3.4)  # the stairs go dark only over the hole
+    # a hole's ambient alone starts the lighting pass; a bad value is an error
+    assert make("", 'ambient="0.5"')[0].dark
+    (tmp_path / "p" / "h.map.xml").write_text(
+        (tmp_path / "p" / "h.map.xml").read_text().replace('ambient="0.5"', 'ambient="3"')
+    )
+    assert any("ambient" in e for e in load(tmp_path / "p" / "h.map.xml")[1].errors)
+    # guard (a): a bridge over an abyss without hole ambient keeps the room's level, and no AO from the abyss edge
+    bridge = '<line material="bridge" width="1" points="0.5,6 11.5,6"/>'
+    m, off = make(' ambient="0.5"', 'wall=""', bridge)
+    assert at(m, 6, 6) == [0.5]
+    from mapmaker.lighting import lit_geometry
+
+    assert lit_geometry(m).contains(shapely.Point(6, 6))
+    _, on = make(' ambient="0.5" ao="0.9"', 'wall=""', bridge)
+    assert on(4.1, 6) == off(4.1, 6) and on(0.6, 6) < off(0.6, 6)  # shaded only near the real wall
+    # guard (b): a walled hole on lit ground is the background's level; its own ambient wins
+    yard = '<background color="#808080" lit="true" ambient="1"/>'
+    m, _ = make(' ambient="0.5"', 'wall="brick"', bg=yard)
+    assert at(m, 6, 6) == []  # ambient 1: no darkness
+    m, _ = make(' ambient="0.5"', 'wall="brick" ambient="0.3"', bg=yard)
+    assert at(m, 6, 6) == [0.3]
+
+
+def test_light_adds_on_dark_hole_and_ao_shades_lines_not_objects(tmp_path):
+    make = _lit_map(tmp_path, "l")
+    stairs = '<line material="stairs" width="1.4" points="6,3 6,9"/>'
+    lamp = '<obj class="lamp" x="6" y="7.5"/>'
+    _, dark = make(' ambient="0.8"', 'wall="brick" ambient="0.1"', stairs)
+    _, lit = make(' ambient="0.8"', 'wall="brick" ambient="0.1"', stairs + lamp)
+    assert lit(6, 6.4) > dark(6, 6.4) + 20  # guard (c): a lamp still lights the dark stairs
+    # AO on a line beside a wall: darker near the wall than without ao; a sprite over the same spot is not shaded
+    wall = '<line material="stairs" width="1" points="0.3,3 0.3,9"/>'
+    chair = '<obj class="trapdoor" x="0.5" y="5"/>'
+    _, off = make("", "", wall + chair)
+    _, on = make(' ao="0.9"', "", wall + chair)
+    assert on(0.55, 8) < off(0.55, 8)  # the line, shaded by the wall at x=0
+    assert on(0.5, 5) == off(0.5, 5)  # the sprite is not
+    # an area (a rug) is shaded like the floor it lies on
+    rug = '<area material="rug" points="0.3,3 2,3 2,9 0.3,9"/>'
+    _, off = make("", "", rug)
+    _, on = make(' ao="0.9"', "", rug)
+    assert on(0.6, 6) < off(0.6, 6)
+
+
+def test_line_ambient(tmp_path):
+    make = _lit_map(tmp_path, "la")
+    at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
+    bridge = '<line material="bridge" width="1" points="2,6 10,6"{}/>'
+    m, dim = make(' ambient="0.8"', 'wall="" ambient="0.1"', bridge.format(""))
+    assert at(m, 6, 6) == [0.1]
+    m, bright = make(' ambient="0.8"', 'wall="" ambient="0.1"', bridge.format(' ambient="1"'))
+    assert at(m, 6, 6) == [] and at(m, 5, 5) == [0.1] and at(m, 1, 1) == [0.8]  # bright band, dark hole around
+    assert bright(6.1, 6) > dim(6.1, 6) and bright(6, 4.5) == dim(6, 4.5)
+    m, _ = make("", 'wall=""', bridge.format(' ambient="0.3"'))
+    assert m.dark and at(m, 6, 6) == [0.3]  # a line's ambient alone starts the lighting pass
+    mp = tmp_path / "p" / "la.map.xml"
+    mp.write_text(mp.read_text().replace('ambient="0.3"', 'ambient="2"'))
+    assert any("ambient" in e for e in load(mp)[1].errors)
+
+
+def test_ambient_guards_and_ao_runs(tmp_path):
+    make = _lit_map(tmp_path, "g")
+    at = lambda m, x, y: [round(1 - d, 6) for d, g in ambient_regions(m).items() if g.contains(shapely.Point(x, y))]
+    # a hidden layer's line with ambient changes nothing
+    hidden = '</layer><layer id="h" visible="false"><line material="bridge" width="1" points="2,6 10,6" ambient="0.2"/>'
+    m, _ = make("", "", hidden)
+    assert not m.dark and ambient_regions(m) == {}
+    m, _ = make(' ambient="0.8"', "", hidden)
+    assert at(m, 6, 6) == [0.8]
+    # a room inside a hole that has ambient keeps its own
+    inner = '<room floor="carpet" wall="brick" ambient="0.9" points="5,5 7,5 7,7 5,7"/>'
+    m, _ = make(' ambient="0.8"', 'wall="brick" ambient="0.2"', bg=inner)
+    assert at(m, 6, 6) == [0.9] and at(m, 4.5, 4.5) == [0.2]
+    # AO runs: a far-away object does not split the run, one on the line does (a line follows it)
+    runs = lambda layer: render_svg(make(' ao="0.8"', "", layer)[0], str).count('href="#aosrc"')
+    line = '<line material="stairs" width="1" points="6,1 6,3"/>'
+    far = '<obj class="trapdoor" x="1" y="10"/>'
+    on = '<obj class="trapdoor" x="6" y="2"/>'
+    assert runs(line) == 2 and runs(line + far + line.replace("6,1 6,3", "9,1 9,3")) == 2
+    assert runs(line + on + line.replace("6,1 6,3", "9,1 9,3")) == 3
+    # the floor's AO stops under a drawn line: it is not counted twice
+    svg = render_svg(make(' ao="0.8"', "", line)[0], str)
+    assert 'id="ao" href="#aosrc"' in svg
+
+
+def test_light_overrides(tmp_path):
+    from mapmaker.lighting import lighting_svg, lights
+
+    mp = copy_example(tmp_path)
+    m, _ = load(mp)
+    (o, *_, power), n = lights(m)[0], len(lights(m))
+    assert power == 1 and len(to_dd2vtt(m)["lights"]) == n
+    assert not re.search(
+        r'url\(#lg\d+\)" fill-opacity="[^"]*" clip-path="url\(#lc', "".join(lighting_svg(m))
+    )  # intensity 1: the cut as before
+    lib = mp.parent / "library.xml"
+    lib.write_text(re.sub(r"<light ", '<light intensity="0.5" ', lib.read_text(), count=1))
+    assert 0.5 in [x[3] for x in lights(load(mp)[0])]  # a class's own intensity is read
+    mid = f'<obj class="{o.cls}" x="{o.x:g}" y="{o.y:g}"'
+    assert mid in mp.read_text()
+    edit(mp, mid, mid + ' light_radius="9" light_color="#112233" light_intensity="0.5"')
+    m, r = load(mp)
+    assert r.errors == [] and lights(m)[0][1:] == (9, "#112233", 0.5)  # the instance wins over the class
+    assert to_dd2vtt(m)["lights"][0]["intensity"] == 0.5 and "fill-opacity" in lighting_svg(m)[0]
+    edit(mp, 'light_radius="9"', 'light="false"')
+    m, r = load(mp)
+    assert r.errors == [] and len(lights(m)) == n - 1 and len(to_dd2vtt(m)["lights"]) == n - 1
+
+
+def test_light_bad_values(tmp_path):
+    mp = copy_example(tmp_path)
+    edit(mp, '<obj class="chair"', '<obj class="chair" light="true"')  # the chair has no <light>
+    edit(mp.parent / "library.xml", 'radius="4" color="#ffcc88"', 'radius="4" color="red" intensity="3"')
+    _, r = load(mp)
+    msgs = " ".join(r.errors)
+    assert "light=" in msgs and "'color'" in msgs and "'intensity'" in msgs
+    edit(mp, 'light="true"', 'light_radius="-1"')
+    assert any("'light_radius'" in e for e in load(mp)[1].errors)

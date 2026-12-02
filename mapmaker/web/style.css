@@ -28,6 +28,7 @@ button, .button { background: var(--bg); border: 1px solid var(--line); border-r
   cursor: pointer; text-decoration: none; }
 button:hover, .button:hover { border-color: var(--accent); }
 button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+#tools button.blocked { opacity: 0.45; }  /* its target layer is hidden or locked (tooltip says which) */
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 select, input { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
 h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 6px;
@@ -95,3 +96,11 @@ ul { list-style: none; margin: 0; padding: 0; }
     grid-template-areas: "top" "stage" "left" "right" "status"; }
 }
 #overlay [data-edge] { pointer-events: stroke; cursor: pointer; }
+/* typed inspector controls: slider + fixed-width number, so a changing value never resizes the slider */
+#inspector .ctl { display: flex; align-items: center; gap: 4px; }
+#inspector .ctl input[type=range] { flex: 1; min-width: 0; padding: 0; }
+#inspector .ctl input[type=number] { flex: none; width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
+#inspector label.unset input, #inspector label.unset select, #inspector label.unset textarea, #inspector label.check.unset { opacity: .55; }  /* default / inherited, not set here */
+#inspector label.off { opacity: .45; }  /* does not apply right now (tooltip says why) */
+#inspector label.check span, #inspector label span button.inline { margin-left: 4px; }
+#inspector label.check button.inline { font-size: 10px; padding: 0 4px; margin-left: auto; }

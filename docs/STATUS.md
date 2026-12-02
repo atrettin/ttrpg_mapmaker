@@ -11,6 +11,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   with seamless 1D/2D, `serve` GUI with live reload, stale-write protection (409 + replay), undo/redo,
   sprite variants, agent skill.
 - Snap interval drop-down (1, 1/2, 1/4, 1/8 cell, off), remembered in localStorage.
+- Creation tools refuse to add to a hidden or locked layer (or a locked base): the tool button greys out, its tooltip
+  and the status bar say why; Cmd/Ctrl+D likewise.
 - Arrow keys nudge the selection by 0.05 cell, Shift+arrow to the next line of the snap grid (at its first point); a burst of nudges (under 1 s apart) is one undo step.
 - Lockable base layer: `<base locked="true">` (1a74310).
 - Gentler mouse-wheel zoom, zoom slider, click the zoom % to fit the view (58b82a8).
@@ -26,7 +28,7 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - Terrain blending: `blend="0.5"` on `<area>` fades its edge over that many cells (a blurred mask), so it merges
   into the floor beneath. An edge `surface` stays sharp.
 - Line end caps: `fade="true"` on `<line>` fades both ends out (blurred centre-line mask; fade length ~ the band's widest width, not configurable). Toggle "Fade ends" in the inspector.
-- Curves: `smooth="true"` on `<room>`, `<area>` and `<line>` draws a Catmull-Rom curve through the vertices (caves,
+- Curves: `smooth="true"` on `<room>`, `<area>` and `<line>` draws a centripetal Catmull-Rom curve through the vertices (caves,
   round path bends). Smooth button / C key in the GUI (C while drawing makes the new shape smooth).
 - Per-edge settings: `<edge i="…">` children of rooms, holes, areas and lines override `smooth` and the edge's
   material (room/hole `wall` and `surface`, area `surface`, line `material` and `surface`); `wall=""` leaves an edge
@@ -41,19 +43,35 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   `objects_line_of_sight` (a stage curtain); GUI checkbox in the line inspector.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
-  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); abyss holes stay dark, a walled hole on lit ground is lit at the background's ambient (a courtyard). `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
+  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); abyss holes stay dark, a walled hole on lit ground is lit at the background's ambient (a courtyard). `ambient` on a `<hole>` (inspector slider, inherits the room's) overrides that, and applies to everything drawn over the hole (stairs; also a bridge, trade-off); `ambient` on a `<line>` overrides whatever lies beneath its band (slider, "floor's" = beneath). `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
   map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
+  Light editing in the GUI: a Light section (class: on/off, radius, colour, intensity; object: per-instance overrides `light`, `light_*`). Intensity (0-2) scales the cut and glow, and maps to the `.dd2vtt` light `intensity`.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
 - Map inspector: with nothing selected the right-hand Inspector shows the map's name, width/height (cells),
   background and lighting settings.
 - Ambient occlusion: `ao="0.4"` on `<map>` (0 to 1, default 0 = off) darkens room floors (and lit ground) near walls, closed doors and
   `blocks_sight` objects, more in corners and narrow gaps; baked into the PNG and `.dd2vtt` image, independent of `ambient`.
   `ao_side="outside"|"inside"` on a room, hole or `<edge>` casts it on one side of that outline only (`none`: not at all) (a raised stage shades the hall, not itself; a merge group uses its union; GUI: ao_side select). A `blocks_sight` line (or its `<edge>`) takes `ao_side="left|right"` (of travel, as `edges`): its shading is clipped to strips on that side of its segments; per-edge works on smooth lines too.
-  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the Inspector's Lighting
+  Lines and areas are shaded too (rugs, paths, stairs and their side strips, from walls, closed doors, `blocks_sight`
+  things and hole/room edges, honouring `ao_side`): the floor AO is drawn under the walls, and the same strokes
+  (defined once, `<g id="aosrc">`, reused with `<use>`) are drawn again on top of each run of lines/areas in a layer,
+  clipped to their outlines (`lighting.ao_use`), so a later object is not shaded. The floor AO is clipped to the lit ground minus the drawn lines and areas, so semi-transparent
+  parts (a `blend` edge, `fade` caps, alpha textures) are shaded once. The run's AO stays pending across objects and layers and is
+  flushed (one `<use>`) only when an object's box lands on it, and once before the lighting, so usually one extra `<use>`
+  (about +10-25% render time). Shortcuts: objects (sprites) stay unshaded; area rims (`surface` strips outside the polygon)
+  stay unshaded; an object's box is its sprites' hull plus 0.3 cells. GUI: the Inspector's Lighting
   section (shown with nothing selected) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
-- Furniture drop shadows: `<class shadow="true|false">`, default `blocks_movement`: a soft offset shadow
-  in map space (an SVG filter), baked into PNG and `.dd2vtt`.
+- Furniture drop shadows: `<class shadow="true|false">` (default `blocks_movement`) plus `shadow_opacity` (0-1, 0.5),
+  `shadow_blur` (cells, 0.06), `shadow_distance` (cells, 0.085) and `shadow_angle` (degrees, 45 = down-right); an
+  `<obj>` may override any of them. A soft offset shadow in map space (one SVG filter per distinct look), baked into
+  the PNG but not into the `.dd2vtt` image. GUI: a Shadow section in the class and object inspectors.
+- Typed inspector widgets: one attribute-type table in app.js drives checkbox / slider + number / dropdown /
+  colour / text controls in the element and class inspectors; sliders commit on release.
+- Stable inspector: each element type has one fixed control order (`SHOWN` in app.js), every control is always shown
+  (unset ones greyed, not-applicable ones disabled with a tooltip, never hidden), unlisted attributes sit in a sorted
+  "Other attributes" block (the old "add attribute" field is gone). Re-renders keep the scroll offset and the focused
+  control (caret too) and skip rebuilding while a focused field holds unsaved typing.
 
 - Room holes: `<hole>` inside `<room>` cuts the floor (evenodd path). By default walled like the room, facing out (a
   pillar, in the dd2vtt walls too); `wall=""` makes an abyss whose `surface` is a rim. Hole tool (H) in the GUI;
@@ -84,27 +102,38 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **Hex grid.**
 
 ### Rendering and export
+- **AO opt-out per line/area**: with `ao` > 0 every line and area is shaded; water or glowing paths may want an
+  attribute to stay unshaded.
+- **Faster AO on lines/areas**: each extra AO `<use>` re-blurs the whole map; give each run its own blur filter
+  limited to its bounding box (+3×AO_SPREAD).
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
+- **Per-layer images for Roll20**: `.dd2vtt` holds one flattened image (visible layers only), so layers can't be
+  toggled in the VTT. Option: export one transparent, map-sized PNG per layer next to the `.dd2vtt`; in Roll20 place
+  them over the map and show/hide them by moving them to/from the GM layer.
+- **Drop shadows in `.dd2vtt`** (Roll20): the export image has no drop shadows; options: bake them into the exported image behind an export option, or export them as a separate layer image.
 - **PDF print.**
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
 
 ### GUI
+- **Unset slider display**: a label's `size` and a line's `width` show their slider at the minimum when unset; show
+  the real default (or the material's thickness) greyed instead.
 - **Class editor for composite classes**: draw them on the canvas in local space (needs composite classes first).
-- **Light and prop editing** in the class inspector (shown read-only; edit them in the XML).
+- **Prop editing** in the class inspector (shown read-only; edit them in the XML).
 - **Door flip / door-swing manipulator.**
 - **Safari performance**: the GUI is much slower in Safari than in Chrome on lit maps (masks, clip paths and
   blend modes of the lighting overlay); profile there, maybe rasterise the lighting layer.
 - **Per-vertex corners**: a curved edge next to a straight one keeps a kink (intended, e.g. a bay window); a
-  per-vertex tangent mode (`<vertex i>`) would plug into `_tangent` in render.py and `smoothEdges` in manipulators.js.
-- **Typed inspector widgets** (checkbox, colour, number by param type); everything is a text field for now.
+  per-vertex tangent mode (`<vertex i>`) would plug into `_tangents` in render.py and `smoothEdges` in manipulators.js.
 - **Multi-select, copy/paste.**
 - **Z-order buttons** (Forward, Backward, Front, Back) to reorder any element within its layer, rooms in `<base>`
   too. Overlap follows document order only for now, which also decides which merged room lies on top.
 - **Native window shell** (it's a browser tab for now).
 
 ### Tooling
+- **JS/Python smoothing parity test**: a pytest running `smoothEdges` (manipulators.js) under node against
+  `render.smooth`, so the two copies can't drift.
 - **Diffusion `generate`**: agents use their own image tools plus `mapmaker asset add`; a command-hook design is
   the likely fit.
 - **Global asset library** shared across projects.
@@ -112,6 +141,8 @@ with "not supported yet", so turning them on later doesn't change existing files
 
 ## Known shortcuts
 Simplifications that work for now; revisit if they cause trouble.
+- Inspector: unsaved typing in a field survives re-renders only while the selection keeps its index; an agent edit that
+  inserts or removes an earlier element resets the field to the file's value.
 - Mitres are clipped at 4× the offset, so very sharp corners look cut off ([render.py](../mapmaker/render.py)).
 - A shared wall's core is drawn once per room (invisible, but the dd2vtt export also lists it twice).
 - A T-junction (a room corner touching another room's wall) isn't joined: the corner's mitre just sits on top of the
@@ -126,8 +157,7 @@ Simplifications that work for now; revisit if they cause trouble.
 - `<edge i>` indices are positional: an agent that inserts or removes points must renumber them (the GUI does).
 - `check` tests hole vertices against the room's raw polygon, not its smooth curve, and doesn't detect holes that
   overlap each other or cross the room's outline between vertices ([model.py](../mapmaker/model.py)).
-- Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
-  ([render.py](../mapmaker/render.py)).
+- Smooth curves are drawn with 8 points per edge, however long the edge ([render.py](../mapmaker/render.py)).
 - A line with `ao_side` clips its AO to strips 2.5 cells wide beside each segment; where a line folds back closer than that
   with mixed left/right segments, one side's shading can reach the other arm.
 - A hole cuts only its own room's floor: in a merge group, another room's floor still shows through it.

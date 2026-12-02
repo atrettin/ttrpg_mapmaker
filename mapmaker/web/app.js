@@ -94,7 +94,11 @@ async function editNow(path, mutate, view, group) {
   } finally { S.busy = false; }
 }
 const editEl = (path, loc, fn, group) =>
-  edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; }, refresh, group);
+  edit(path, doc => {
+    const el = find(doc, loc);
+    if (!el) { status('That element changed meanwhile; the edit was dropped.', true); return false; }
+    return fn(el, doc) ?? el;
+  }, refresh, group);
 const keepEdge = new WeakMap();  // element -> the edge to keep picked after an edit of it
 const editSel = (fn, group) => {
   if (!S.sel) return;
@@ -391,6 +395,7 @@ function renderPanels() {
   if (!S.activeLayer || (S.activeLayer !== 'base' && !layers.some(l => l.getAttribute('id') === S.activeLayer)))
     S.activeLayer = layers.at(-1)?.getAttribute('id') || 'base';
 
+  markBlockedTools();
   // layers, topmost first
   const ul = $('#layers');
   ul.replaceChildren();
@@ -434,12 +439,16 @@ function renderPanels() {
   for (const l of layers.reverse()) row(l.getAttribute('name') || l.getAttribute('id') || 'layer', l.getAttribute('id'), l);
   row('Base (rooms & doors)', 'base', null);
 
-  // background
+  // background; a focused map-settings field keeps what is being typed / dragged (restored after the refill below)
+  const fa = document.activeElement, kept = fa?.closest('#map-props') && fa.matches('input[type=text], input[type=number]') ? fa.value : null;
   const bg = doc.querySelector('base > background');
   $('#bg-color').value = /^#[0-9a-f]{6}$/i.test(bg?.getAttribute('color') || '') ? bg.getAttribute('color') : '#000000';
-  const bgSel = $('#bg-material');
-  bgSel.replaceChildren(new Option('no texture', ''));
-  for (const [id, m] of Object.entries(S.info.materials)) bgSel.add(new Option(id, id));
+  const bgSel = $('#bg-material'), matIds = Object.keys(S.info.materials).join('\n');
+  if (bgSel.dataset.mats !== matIds) {
+    bgSel.dataset.mats = matIds;
+    bgSel.replaceChildren(new Option('no texture', ''));
+    for (const id of Object.keys(S.info.materials)) bgSel.add(new Option(id, id));
+  }
   bgSel.value = bg?.getAttribute('material') || '';
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
@@ -455,6 +464,7 @@ function renderPanels() {
     $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
     $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
   }
+  if (kept !== null) fa.value = kept;
 
   // materials
   const mats = $('#materials');
@@ -524,23 +534,220 @@ function pickMaterial(kind, id) {
   else renderPanels();
 }
 
-function field(parent, label, value, onChange, multiline = false) {
+// Mark an inspector input so renderInspector() can find it again (data-key) and tell unsaved typing from the
+// rendered value (data-orig); fn runs on change.
+function track(input, key, fn) {
+  input.dataset.key = key; input.dataset.orig = input.value;
+  input.onchange = () => { input.dataset.orig = input.value; fn(); };
+}
+function field(parent, label, value, onChange, multiline = false, key = label) {
   const l = document.createElement('label');
   l.innerHTML = '<span></span>';
   l.firstChild.textContent = label;
   const input = document.createElement(multiline ? 'textarea' : 'input');
   input.value = value ?? '';
-  input.onchange = () => onChange(input.value);
+  track(input, key, () => onChange(input.value));
   l.appendChild(input);
   parent.appendChild(l);
   return l;
 }
 
-// attributes where an empty value means "none", unlike a missing one (default surface / all edges)
-const EMPTY_MEANS_NONE = { surface: 'use default', edges: 'all edges' };
+// ---------- typed inspector controls ----------
+// One table: attribute name -> how it is edited. type: bool | num | enum | mat | class | text.
+// num with min+max = slider + number field (the field alone has no range); def = the value when the attribute is
+// absent (setting a control to it removes the attribute, unless the caller passes `inherit`); `clear` (text) =
+// label of a button that removes an attribute whose empty value means "none"; `unset`/`none` (mat, enum) = labels
+// of the "remove the attribute" and "empty value" options.
+const ATTRS = {
+  flip: { type: 'bool', def: 'false', label: 'flip (F)' }, smooth: { type: 'bool', def: 'false', label: 'smooth (C)' },
+  fade: { type: 'bool', def: 'false', label: 'fade ends' },
+  blocks_sight: { type: 'bool', def: 'false' }, blocks_movement: { type: 'bool', def: 'false' }, shadow: { type: 'bool' },
+  ambient: { type: 'num', min: 0, max: 1, step: 0.05 },
+  blend: { type: 'num', min: 0, max: 3, step: 0.05, def: '0' },
+  width: { type: 'num', min: 0.05, max: 4, step: 0.05, positive: true },
+  rot: { type: 'num', min: 0, max: 360, step: 5, def: '0' },
+  scale: { type: 'num', min: 0.1, max: 4, step: 0.05, def: '1', positive: true },
+  size: { type: 'num', min: 0.1, max: 3, step: 0.05, positive: true },
+  x: { type: 'num' }, y: { type: 'num' },
+  shadow_opacity: { type: 'num', min: 0, max: 1, step: 0.05, def: '0.5' },
+  shadow_blur: { type: 'num', min: 0, max: 0.5, step: 0.01, def: '0.06' },
+  shadow_distance: { type: 'num', min: 0, max: 0.5, step: 0.005, def: '0.085' },
+  shadow_angle: { type: 'num', min: 0, max: 360, step: 5, def: '45', label: 'shadow_angle (°, 90 = down)' },
+  light: { type: 'bool' },
+  light_radius: { type: 'num', min: 0.5, max: 15, step: 0.5, positive: true, label: 'radius (cells)' },
+  light_color: { type: 'color', def: '#ffffff', label: 'color' },
+  light_intensity: { type: 'num', min: 0, max: 2, step: 0.05, def: '1', label: 'intensity' },
+  kind: { type: 'enum', options: ['door', 'opening'], def: 'door' },
+  ao_side: { type: 'enum', def: 'both' },  // options depend on the element
+  floor: { type: 'mat' }, material: { type: 'mat' }, wall: { type: 'mat' },
+  surface: { type: 'mat', none: 'none', unset: 'default' },
+  class: { type: 'class' },
+  desc: { type: 'text', multiline: true },
+  edges: { type: 'text', clear: 'all edges' },
+  id: { type: 'text', label: 'id (optional)' }, link: { type: 'text', label: 'link (optional)' }, points: { type: 'text' },
+  from: { type: 'text' }, to: { type: 'text' }, text: { type: 'text' },
+  merge: { type: 'text', label: 'merge (group name)' },
+};
+// The element inspector's controls, in this fixed order (identity, geometry, materials, appearance, lighting, flags,
+// link, desc); every one is always shown, the unset ones greyed. Other present attributes follow, sorted by name.
+const SHOWN = {
+  room: ['id', 'points', 'floor', 'wall', 'surface', 'edges', 'merge', 'blend', 'smooth', 'flip', 'ambient', 'ao_side', 'link', 'desc'],
+  hole: ['id', 'points', 'wall', 'surface', 'edges', 'smooth', 'ambient', 'ao_side', 'link', 'desc'],
+  area: ['id', 'points', 'material', 'surface', 'edges', 'blend', 'smooth', 'link', 'desc'],
+  line: ['id', 'points', 'material', 'width', 'surface', 'edges', 'fade', 'smooth', 'flip', 'blocks_sight', 'ambient', 'ao_side', 'link', 'desc'],
+  door: ['id', 'kind', 'from', 'to', 'link', 'desc'],
+  obj: ['id', 'class', 'x', 'y', 'rot', 'scale', 'flip', 'link', 'desc'],  // then the variant picker and Shadow
+  label: ['id', 'text', 'x', 'y', 'size', 'link', 'desc'],
+};
+const UNSET = '\u0000unset';
+const sameVal = (a, b) => (a === b) || (a !== '' && b !== '' && Math.abs(+a - +b) < 1e-3);
 
+// The widget: control(box, attribute, current value (string or null = absent), onSet(string | null), overrides).
+// `inherit` (string) = the value an absent attribute takes from elsewhere (an object's class): the control shows
+// it greyed, writes whatever it is set to, and a reset button removes the attribute again.
+function control(box, a, cur, onSet, o = {}) {
+  const sp = { ...ATTRS[a], ...o }, type = sp.type || 'text', label = sp.label ?? a;
+  const def = sp.def ?? null, shown = cur ?? sp.inherit ?? def;
+  const commit = v => onSet(sp.inherit == null && !sp.unset && def !== null && sameVal(v, def) ? null : v);  // with an `unset` option, only it removes
+  const capable = sp.inherit != null || (def !== null && type !== 'bool');  // can have a reset button (disabled while unset)
+  const resettable = capable;
+  const head = parent => {  // label text, plus the reset button
+    parent.innerHTML = '<span></span>';
+    parent.firstChild.append(label);
+    if (resettable) {
+      const r = button(parent.firstChild, '↺', ev => { ev.preventDefault(); onSet(null); });
+      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inheritLabel ?? sp.inherit}` : `Reset to the default (${def})`;
+    }
+    parent.title = sp.tip || '';
+    return parent;
+  };
+  const l = document.createElement('label');
+  if (type === 'bool') {
+    l.className = 'check';
+    const c = document.createElement('input'); c.type = 'checkbox'; c.checked = shown === 'true';
+    c.dataset.key = a;
+    c.onchange = () => commit(String(c.checked));
+    l.append(c, ` ${label}`);
+    if (resettable) {
+      const r = button(l, '↺', ev => { ev.preventDefault(); onSet(null); });
+      r.disabled = cur === null; r.className = 'inline'; r.title = sp.inherit != null ? `Reset: inherit ${sp.inheritLabel ?? sp.inherit}` : 'Reset to the default';
+    }
+  } else if (type === 'num') {
+    head(l);
+    const row = div(l, 'ctl'), ranged = sp.min != null && sp.max != null;
+    const num = document.createElement('input'); num.type = 'number'; num.step = 'any';
+    num.value = shown ?? ''; num.placeholder = shown ?? '';
+    track(num, a, () => {
+      if (num.value === '') return onSet(null);
+      if (!isFinite(+num.value) || (sp.positive && !(+num.value > 0))) { status(`${a} must be a ${sp.positive ? 'positive ' : ''}number.`, true); return renderPanels(); }
+      commit(String(+num.value));
+    });
+    if (ranged) {  // moving it only shows the value; releasing commits (one edit, not one per input event)
+      const r = document.createElement('input'); r.type = 'range';
+      r.min = sp.min; r.max = sp.max; r.step = sp.step; r.value = shown ?? sp.min;
+      r.oninput = () => { num.value = r.value; };
+      track(r, `${a}:range`, () => commit(String(+r.value)));
+      row.appendChild(r);
+    }
+    row.appendChild(num);
+  } else if (type === 'color') {
+    head(l);
+    const c = document.createElement('input'); c.type = 'color'; c.value = shown ?? '#ffffff'; c.dataset.key = a;
+    c.onchange = () => commit(c.value.toLowerCase());
+    l.appendChild(c);
+  } else if (type === 'text') {
+    head(l);
+    const input = document.createElement(sp.multiline ? 'textarea' : 'input');
+    input.value = cur ?? '';
+    track(input, a, () => onSet(input.value === '' && !sp.clear ? null : input.value));  // `clear`: "" is a value
+    l.appendChild(input);
+    if (sp.clear) {
+      const x = button(l.firstChild, `× ${sp.clear}`, ev => { ev.preventDefault(); onSet(null); });
+      x.className = 'inline'; x.title = `Remove ${a}`; x.disabled = cur === null;
+    }
+  } else {  // enum, mat, class: a dropdown
+    head(l);
+    const opts = type === 'mat' ? Object.keys(S.info.materials) : type === 'class' ? Object.keys(S.info.classes) : sp.options;
+    const sel = document.createElement('select');
+    if (sp.unset) sel.add(new Option(sp.unset, UNSET));
+    if (sp.none) sel.add(new Option(sp.none, ''));
+    for (const v of opts) sel.add(new Option(v, v));
+    const cv = cur === null ? (sp.unset ? UNSET : shown ?? '') : cur;
+    if (![...sel.options].some(x => x.value === cv)) sel.add(new Option(cv, cv));
+    sel.value = cv; sel.dataset.key = a;
+    sel.onchange = () => (sel.value === UNSET ? onSet(null) : commit(sel.value));
+    l.appendChild(sel);
+  }
+  l.classList.toggle('unset', cur === null);  // greyed: default / inherited value
+  if (sp.disabled) {
+    l.classList.add('off');
+    l.querySelectorAll('input, select, textarea, button').forEach(x => { x.disabled = !(x.matches('button.inline') && cur !== null); });  // ↺ can still clear a set value
+    l.title = sp.disabled;
+  }
+  box.appendChild(l);
+  return l;
+}
+// Write (null: remove) attribute `a` of the inspected element.
+const setter = (loc, a) => v => editEl(S.mapPath, loc, e => { v === null ? e.removeAttribute(a) : e.setAttribute(a, v); });
+
+// The Shadow section. get(a) -> the attribute's value or null; set(a) -> its onSet; inherited: for an object, the
+// class's values by attribute (they show greyed until overridden); otherwise `blocksMovement` is the default of `shadow`.
+const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity'];
+const SHADOW_ATTRS = ['shadow', 'shadow_opacity', 'shadow_blur', 'shadow_distance', 'shadow_angle'];
+function shadowSection(box, get, set, inherited, blocksMovement, off) {
+  sub(box, 'Shadow');
+  const on = (get('shadow') ?? (inherited ? inherited.shadow : String(blocksMovement))) === 'true';
+  for (const a of SHADOW_ATTRS) {
+    const o = inherited ? { inherit: inherited[a] } : a === 'shadow' ? { def: String(blocksMovement) } : {};
+    if (off) o.disabled = off;
+    else if (a !== 'shadow' && !on) o.disabled = 'Shadow is off';
+    control(box, a, get(a), set(a), o);
+  }
+}
+
+// The Light section. `has`: the class has a <light> (an object can only override one); get(a) -> the value of
+// light / light_radius / light_color / light_intensity or null; set(a) -> its onSet; inherited: for an object, the
+// class's light {radius, color, intensity} (greyed until overridden). A class sets its own <light> child instead
+// (see renderClass), so its `light` checkbox adds or removes it.
+const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1' };
+function lightSection(box, has, get, set, inherited, off) {
+  sub(box, 'Light');
+  const on = (get('light') ?? 'true') === 'true' && has;
+  const o = inherited ? { inherit: has ? 'true' : 'false' } : {};
+  if (off || (inherited && !has)) o.disabled = off || 'This class has no light: tick Light in the class inspector';
+  control(box, 'light', get('light'), set('light'), o);
+  for (const a of ['light_radius', 'light_color', 'light_intensity']) {
+    const k = a.slice(6), d = (inherited?.[k] ?? LIGHT_DEFAULT[k]);
+    const p = { inherit: String(d) };
+    if (!on) p.disabled = 'Light is off';
+    if (!inherited) delete p.inherit;
+    control(box, a, get(a) ?? (inherited ? null : String(d)), set(a), inherited ? p : { ...p, def: null });
+  }
+}
+
+// Rebuild the inspector, keeping the scroll offset and the focused control (by data-key, with its caret). Always
+// rebuild, so every control writes through a fresh locator; a focused field's unsaved typing is carried over while
+// the same thing stays selected. Only a slider that is mid-drag is left alone (a rebuild would end the drag).
 function renderInspector() {
-  const box = $('#inspector');
+  const right = $('#right'), box = $('#inspector'), ae = document.activeElement;
+  const sig = `${S.sel ? S.sel.idx : ''}|${S.sel?.edge ?? ''}|${S.selClass ?? ''}`;
+  const inBox = box.contains(ae) && ae.dataset.key;
+  const unsaved = inBox && sig === box.dataset.sig && ae.dataset.orig !== undefined && ae.value !== ae.dataset.orig;
+  if (unsaved && ae.type === 'range') return;
+  const top = right.scrollTop;
+  const caret = inBox && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;
+  buildInspector(box);
+  box.dataset.sig = sig;
+  right.scrollTop = top;
+  const again = inBox && [...box.querySelectorAll('[data-key]')].find(x => x.dataset.key === ae.dataset.key);
+  if (again && !again.disabled) {
+    if (unsaved) again.value = ae.value;  // its data-orig stays the file's value, so blur / Enter still commits
+    again.focus({ preventScroll: true });
+    if (caret) try { again.setSelectionRange(...caret); } catch {}
+  }
+}
+
+function buildInspector(box) {
   box.replaceChildren();
   const el = S.sel && elAt(S.sel.idx);
   $('#map-props').hidden = !!(el || S.selClass);
@@ -551,67 +758,59 @@ function renderInspector() {
   h.textContent = `<${el.tagName}>`;
   box.appendChild(h);
   const loc = locator(el);
-  for (const a of el.getAttributeNames()) {
-    if (a === 'ao_side' && aoSides(el)) continue;  // has its select below
-    const none = EMPTY_MEANS_NONE[a] ?? (el.tagName === 'hole' && a === 'wall' && "room's wall");  // wall="" = abyss
-    if (none) {
-      const l = field(box, `${a} (empty = none)`, el.getAttribute(a), v => editEl(S.mapPath, loc, e => e.setAttribute(a, v)));
-      const x = button(l.firstChild, `× ${none}`, ev => {
-        ev.preventDefault(); editEl(S.mapPath, loc, e => setAttrs(e, { [a]: null }));
-      });
-      x.className = 'inline'; x.title = `Remove ${a}`;
-      continue;
+  const sides = aoSides(el), tag = el.tagName, list = SHOWN[tag] || [];
+  for (const a of list) {
+    const o = {};
+    if (a === 'ao_side') {
+      o.options = AO_SIDES[tag];
+      o.tip = 'Which side it darkens (ambient occlusion): a raised stage is "outside"; left/right on a line is relative to its direction of travel';
+      if (!sides) o.disabled = 'A line casts ambient occlusion only if it blocks sight';
     }
-    field(box, a, el.getAttribute(a), v => editEl(S.mapPath, loc, e => setAttrs(e, { [a]: v })), a === 'desc');
+    if (a === 'blend' && tag === 'room' && !el.hasAttribute('merge')) o.disabled = 'blend fades a merged room into its group: set merge first';
+    if (a === 'ambient') {  // a hole inherits its room's level; a walled hole on lit ground (a courtyard) the background's
+      const root = mapDoc().documentElement, bg = root.querySelector('base > background');
+      const yard = tag === 'hole' && bg?.getAttribute('lit') === 'true' && el.getAttribute('wall') !== '';
+      const base = yard ? bg : tag === 'hole' ? el.parentElement : null;
+      o.inherit = base?.getAttribute('ambient') ?? root.getAttribute('ambient') ?? '1';
+      if (tag === 'line') o.inheritLabel = "floor's";  // the level beneath varies along the line: the slider shows the map's
+    }
+    if (a === 'wall' && tag === 'hole') Object.assign(o, { none: 'abyss (no wall)', unset: "room's wall" });
+    if (a === 'wall' && tag === 'room') o.unset = 'no wall';  // a room without walls has no wall attribute
+    if (a === 'desc') o.label = 'desc (optional)';
+    control(box, a, el.getAttribute(a), setter(loc, a), o);
   }
-  if (aoSides(el)) {  // which side of the outline its walls cast AO on
-    const own = el.getAttribute('ao_side');
-    aoSideSelect(box, aoSides(el), own ?? 'both', null, v => editEl(S.mapPath, loc, e => setAttrs(e, { ao_side: v === 'both' ? null : v })));
-  }
-  if (el.tagName === 'room' && !el.hasAttribute('ambient')) {  // light level away from lights; the map's if unset
-    field(box, `ambient (0–1, empty = map's ${mapDoc().documentElement.getAttribute('ambient') ?? '1'})`, '',
-      v => editEl(S.mapPath, loc, e => setAttrs(e, { ambient: v })));
-  }
-  if (!el.hasAttribute('desc')) field(box, 'desc (optional)', '', v => editEl(S.mapPath, loc, e => setAttrs(e, { desc: v })), true);
-  field(box, 'add attribute (name=value)', '', v => {
-    const m = v.match(/^\s*([A-Za-z_][\w.-]*)\s*=\s*(.*)$/);
-    if (m) editEl(S.mapPath, loc, e => e.setAttribute(m[1], m[2]));  // name= sets it empty (wall="" on a hole)
-    else status('Write it as name=value', true);
-  });
-  if (el.hasAttribute('link')) {
-    const b = button(box, `Go to ${el.getAttribute('link')} →`, () => followLink(el));
-    b.title = 'Open the linked map (or double-click the element)';
-  }
+  const handled = new Set([...list, ...(tag === 'obj' ? ['variant', ...SHADOW_ATTRS, ...LIGHT_ATTRS] : [])]);
+  const others = el.getAttributeNames().filter(a => !handled.has(a)).sort();
+  sub(box, 'Other attributes');
+  if (!others.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'None.'; box.appendChild(p); }
+  for (const a of others) control(box, a, el.getAttribute(a), setter(loc, a), { type: 'text' });
+  const link = el.getAttribute('link');
+  const go = button(box, link ? `Go to ${link} →` : 'Go to link →', () => followLink(el));
+  go.disabled = !link;
+  go.title = link ? 'Open the linked map (or double-click the element)' : 'Set link to make this a door to another map';
   if (SHAPES.includes(el.tagName)) {
     const p = document.createElement('p');
     p.className = 'hint';
     p.textContent = 'Click an edge (or the middle handle of one) to edit just that edge.';
     box.appendChild(p);
   }
-  if (['room', 'line', 'obj'].includes(el.tagName)) button(box, 'Flip side (F)', flipSelected);
-  if (['room', 'hole', 'area', 'line'].includes(el.tagName)) {
-    button(box, 'Smooth (C)', smoothSelected).classList.toggle('active', el.getAttribute('smooth') === 'true');
-  }
-  if (el.tagName === 'line') {
-    button(box, 'Fade ends', () => editSel(e => setAttrs(e, { fade: e.getAttribute('fade') === 'true' ? null : 'true' })))
-      .classList.toggle('active', el.getAttribute('fade') === 'true');
-    checkbox(box, ' blocks_sight', el.getAttribute('blocks_sight') === 'true',
-      on => editSel(e => setAttrs(e, { blocks_sight: on ? 'true' : null })));
-  }
   if (el.tagName === 'obj') {
     const id = el.getAttribute('class'), k = S.info.classes[id];
     const vs = k?.sprites[0]?.variants || [];
-    if (vs.length > 1) {  // pin this instance to one variant, or let it pick (auto)
-      sub(box, 'variant');
-      const grid = div(box, 'variants'), pin = el.getAttribute('variant');
-      const auto = button(grid, 'auto', () => editSel(e => setAttrs(e, { variant: null })));
-      auto.title = 'Pick a variant automatically from the position';
-      auto.classList.toggle('active', pin === null);
-      vs.forEach((src, i) => thumb(grid, src, `variant ${i}`, String(i) === pin,
-        () => editSel(e => setAttrs(e, { variant: String(i) }))));
-    }
-    if (k) button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
-    else sub(box, `Unknown class "${id}"`);
+    sub(box, 'variant');  // pin this instance to one variant, or let it pick (auto); a fixed slot even for one variant
+    const grid = div(box, 'variants'), pin = el.getAttribute('variant');
+    const auto = button(grid, 'auto', () => editSel(e => setAttrs(e, { variant: null })));
+    auto.title = vs.length > 1 ? 'Pick a variant automatically from the position' : 'This class has a single variant';
+    auto.disabled = vs.length < 2 && pin === null;  // a stale pin can still be cleared
+    auto.classList.toggle('active', pin === null);
+    if (vs.length > 1) vs.forEach((src, i) => thumb(grid, src, `variant ${i}`, String(i) === pin,
+      () => editSel(e => setAttrs(e, { variant: String(i) }))));
+    const inh = k ? Object.fromEntries(SHADOW_ATTRS.map(a => [a, a === 'shadow' ? String(k.shadow) : String(+(+k[a]).toFixed(3))])) : {};
+    shadowSection(box, a => el.getAttribute(a), a => setter(loc, a), inh, false, k ? null : `Unknown class "${id}"`);
+    lightSection(box, !!k?.light, a => el.getAttribute(a), a => setter(loc, a), k?.light ?? {}, k ? null : `Unknown class "${id}"`);
+    const edit = button(box, `Edit class "${id}" →`, () => { S.sel = null; S.selClass = id; renderPanels(); drawOverlay(); });
+    edit.disabled = !k;
+    if (!k) edit.title = `Unknown class "${id}"`;
   }
 }
 
@@ -645,20 +844,6 @@ function toggleEdgeSmooth(el, i) {
 
 const AO_SIDES = { room: ['both', 'outside', 'inside', 'none'], hole: ['both', 'outside', 'inside', 'none'], line: ['both', 'left', 'right', 'none'] };
 const aoSides = el => (el.tagName !== 'line' || el.getAttribute('blocks_sight') === 'true') && AO_SIDES[el.tagName];  // a line casts AO only if it blocks sight
-// "AO side" select over the `options`; `inherit` = label of the extra first option (null: none) that is reported as null.
-function aoSideSelect(box, options, value, inherit, onChange) {
-  const l = document.createElement('label');
-  l.innerHTML = '<span>ao_side</span>';
-  const sel = document.createElement('select');
-  if (inherit) sel.add(new Option(inherit, ''));
-  for (const v of options) sel.add(new Option(v, v));
-  sel.value = value;
-  sel.title = 'Which side it darkens (ambient occlusion): a raised stage is "outside"; left/right on a line is relative to its direction of travel';
-  sel.onchange = () => onChange(sel.value === '' ? null : sel.value);
-  l.appendChild(sel);
-  box.appendChild(l);
-}
-
 function renderEdge(box, el, i) {
   const n = parsePts(el.getAttribute('points')).length, id = el.getAttribute('id');
   sub(box, `<${el.tagName}${id ? ` id="${id}"` : ''}> · edge ${i}`);
@@ -670,25 +855,17 @@ function renderEdge(box, el, i) {
   const e = edgeChild(el, i, false);
   button(box, 'Smooth (C)', () => toggleEdgeSmooth(el, i)).classList.toggle('active', curvedOf(el)[i]);
   for (const [a, none] of EDGE_MATS[el.tagName]) {
-    const l = document.createElement('label');
-    l.innerHTML = '<span></span>';
-    l.firstChild.textContent = a;
-    const sel = document.createElement('select');
     const own = el.getAttribute(a);
-    sel.add(new Option(`inherit (${own === null ? 'default' : own || 'none'})`, '\u0000inherit'));
-    if (none) sel.add(new Option('none', ''));
-    for (const mid of Object.keys(S.info.materials)) sel.add(new Option(mid, mid));
-    sel.value = e?.hasAttribute(a) ? e.getAttribute(a) : '\u0000inherit';
-    sel.onchange = () => editEdge(i, { [a]: sel.value === '\u0000inherit' ? null : sel.value });
-    l.appendChild(sel);
-    box.appendChild(l);
+    control(box, a, e?.getAttribute(a) ?? null, v => editEdge(i, { [a]: v }),
+      { type: 'mat', unset: `inherit (${own === null ? 'default' : own || 'none'})`, none: none ? 'none' : undefined });
   }
-  if (aoSides(el)) {
-    aoSideSelect(box, aoSides(el), e?.getAttribute('ao_side') ?? '', `inherit (${el.getAttribute('ao_side') ?? 'both'})`,
-      v => editEdge(i, { ao_side: v }));
+  if (AO_SIDES[el.tagName]) {  // per element type; greyed for a line that doesn't block sight
+    control(box, 'ao_side', e?.getAttribute('ao_side') ?? null, v => editEdge(i, { ao_side: v }),
+      { options: AO_SIDES[el.tagName], unset: `inherit (${el.getAttribute('ao_side') ?? 'both'})`,
+        disabled: aoSides(el) ? undefined : 'A line casts ambient occlusion only if it blocks sight' });
   }
-  field(box, 'desc (optional)', e?.getAttribute('desc'), v => editEdge(i, { desc: v || null }), true);
-  if (e) button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); }));
+  control(box, 'desc', e?.getAttribute('desc') ?? null, v => editEdge(i, { desc: v }), { label: 'desc (optional)' });
+  button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); })).disabled = !e;
   button(box, 'Delete edge (Del)', deleteEdge).className = 'danger';
 }
 
@@ -763,13 +940,6 @@ function thumb(parent, src, title, active, onclick) {
   parent.appendChild(f);
   return f;
 }
-function checkbox(parent, label, checked, onChange) {
-  const l = document.createElement('label'); l.className = 'check';
-  const c = document.createElement('input'); c.type = 'checkbox'; c.checked = checked;
-  c.onchange = () => onChange(c.checked);
-  l.append(c, label);
-  parent.appendChild(l);
-}
 
 // ---------- class editing ----------
 const classSel = id => `class[id="${CSS.escape(id)}"]`;
@@ -830,20 +1000,28 @@ function renderClass(box, id) {
       if (S.stampClass === id) S.stampClass = v;
     }, doc => { const os = objsOf(doc, id); os.forEach(o => o.setAttribute('class', v)); return os.length > 0; });
   });
-  field(box, 'desc', cel.getAttribute('desc'), v => set({ desc: v }), true);
-  for (const a of ['blocks_movement', 'blocks_sight']) {
-    checkbox(box, ` ${a}`, cel.getAttribute(a) === 'true', on => set({ [a]: on ? 'true' : null }));
-  }
+  control(box, 'desc', cel.getAttribute('desc'), v => set({ desc: v }));
+  for (const a of ['blocks_movement', 'blocks_sight']) control(box, a, cel.getAttribute(a), v => set({ [a]: v }));
   const sp = cel.getElementsByTagName('sprite')[0];
-  if (sp) {
-    const row = div(box, 'row');
-    for (const [a, label] of [['w', 'width (cells)'], ['h', 'height (cells)']]) {
-      field(row, label, sp.getAttribute(a) ?? '1', v => {
-        if (!(+v > 0)) return status('Size must be a positive number of cells.', true);
-        editClass(id, c => setAttrs(c.getElementsByTagName('sprite')[0], { [a]: v }));
-      });
-    }
+  for (const [a, label] of [['w', 'width (cells)'], ['h', 'height (cells)']]) {  // greyed without a sprite
+    control(box, a, sp?.getAttribute(a) ?? null, v => editClass(id, c => setAttrs(c.getElementsByTagName('sprite')[0], { [a]: v })),
+      { type: 'num', label, min: 0.1, max: 6, step: 0.05, def: '1', positive: true, disabled: sp ? undefined : 'This class has no sprite' });
   }
+  shadowSection(box, a => cel.getAttribute(a), a => v => set({ [a]: v }), null, cel.getAttribute('blocks_movement') === 'true');
+
+  const lel = [...cel.children].find(c => c.tagName === 'light');
+  const lightEl = c => [...c.children].find(x => x.tagName === 'light');
+  // a missing attribute shows the model's resolved value (e.g. white for no color), not the add-light defaults
+  const lget = a => (a === 'light' ? String(!!lel) : lel?.getAttribute(a.slice(6)) ?? (k.light ? String(k.light[a.slice(6)]) : null));
+  const lset = a => a === 'light'
+    ? v => editClass(id, c => {
+      if (v !== 'true') return lightEl(c)?.remove();
+      const l = c.ownerDocument.createElement('light');
+      setAttrs(l, { radius: LIGHT_DEFAULT.radius, color: LIGHT_DEFAULT.color });
+      c.appendChild(l);
+    })
+    : v => v === null && a === 'light_radius' ? (status('A light needs a radius.', true), renderPanels()) : editClass(id, c => setAttrs(lightEl(c), { [a.slice(6)]: v }));
+  lightSection(box, !!lel, lget, lset, null, null);
 
   const vs = k.sprites[0]?.variants || [];
   sub(box, `Variants (${vs.length})`);
@@ -865,17 +1043,17 @@ function renderClass(box, id) {
   hint.textContent = 'Instances without a variant pin re-pick when the number of variants changes.';
   box.appendChild(hint);
 
-  if (k.light || Object.keys(k.props).length) sub(box, 'Other (edit in the XML)');
-  if (k.light) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = `light: radius ${k.light.radius}, ${k.light.color}`; box.appendChild(p); }
+  sub(box, 'Other (edit in the XML)');
+  if (!Object.keys(k.props).length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'None.'; box.appendChild(p); }
   for (const [key, val] of Object.entries(k.props)) {
     const p = document.createElement('p'); p.className = 'hint'; p.textContent = `${key}: ${val}`; box.appendChild(p);
   }
+  const used = objsOf(mapDoc(), id).length;
   const del = button(box, 'Delete class', () => {
-    const n = objsOf(mapDoc(), id).length;
-    if (n) return status(`${n} instance(s) on this map use "${id}"; delete them first.`, true);
     if (confirm(`Delete class "${id}"? Its image files stay in assets/.`)) editClass(id, c => { c.remove(); });
   });
-  del.className = 'danger';
+  del.className = 'danger'; del.disabled = used > 0;
+  del.title = used ? `${used} instance(s) on this map use "${id}"; delete them first.` : '';
 }
 
 // ---------- tools ----------
@@ -894,7 +1072,8 @@ function setTool(t) {
     line: `Click points of a line (${S.lineMat || 'pick a 1D material'}); Enter or double-click to finish.`,
     stamp: `Click to place "${S.stampClass || 'pick a class'}". R rotates the next instance.`,
   };
-  status(hints[t]);
+  const why = S.info && CREATE[t] && createBlock(CREATE[t]);
+  status(why || hints[t], !!why);
   if (S.info) renderPanels();
   drawOverlay();
 }
@@ -917,6 +1096,28 @@ function stampPos(p) {
   const [w, h] = odd90 ? [s.h, s.w] : [s.w, s.h];
   const sn = (v, size) => (S.snap === 1 && Math.round(size) % 2 ? Math.floor(v) + 0.5 : snapTo(v)); // odd sprites centre on a half cell only at step 1
   return { x: sn(p.x, w), y: sn(p.y, h) };
+}
+
+// Where each creation tool puts new elements; createBlock says why that container can't take them (hidden or locked).
+const CREATE = { room: 'base', hole: 'base', door: 'base', area: 'layer', line: 'layer', stamp: 'layer' };
+function createBlock(where) {
+  const doc = mapDoc(), want = S.activeLayer !== 'base' && S.activeLayer;
+  const lay = where === 'base' ? doc.getElementsByTagName('base')[0]  // the same lookup as targetLayer
+    : (want && doc.querySelector(`layer[id="${CSS.escape(want)}"]`)) || doc.getElementsByTagName('layer')[0];
+  if (!lay) return null;  // made on demand: visible and unlocked
+  const name = lay.tagName === 'base' ? 'Base' : lay.getAttribute('name') || lay.getAttribute('id');
+  if (lay.getAttribute('visible') === 'false') return `Layer "${name}" is hidden: show it or pick another layer.`;
+  if (lay.getAttribute('locked') === 'true') return `Layer "${name}" is locked: unlock it or pick another layer.`;
+  return null;
+}
+// Grey out the creation tools that can't place anything right now (their tooltip says why).
+function markBlockedTools() {
+  document.querySelectorAll('#tools button').forEach(b => {
+    const why = CREATE[b.dataset.tool] && createBlock(CREATE[b.dataset.tool]);
+    b.dataset.title ??= b.title;
+    b.classList.toggle('blocked', !!why);
+    b.title = why ? `${b.dataset.title} — ${why}` : b.dataset.title;
+  });
 }
 
 function targetLayer(doc) {
@@ -953,6 +1154,8 @@ function finishDrawing() {
   const d = S.draw;
   if (!d) return;
   S.draw = null;
+  const why = createBlock(CREATE[d.kind]);  // the layer was hidden or locked while drawing
+  if (why) { status(why, true); return drawOverlay(); }
   const pts = d.pts, smooth = d.smooth ? 'true' : null;
   if (d.kind === 'line' ? pts.length < 2 : pts.length < 3) { drawOverlay(); return; }
   if (d.kind === 'room') {
@@ -1056,6 +1259,8 @@ vp.addEventListener('pointerdown', e => {
     S.drag = { kind: 'handle', name: 'move', id: 'body', start: p, moved: false };
     return;
   }
+  const blocked = CREATE[S.tool] && createBlock(CREATE[S.tool]);
+  if (blocked) return status(blocked, true);  // no invisible or uneditable new elements
   if (S.tool === 'select') {
     // topmost element under the pointer that isn't on a locked layer; locked ones are clicked through
     const hit = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest('#map [data-idx]'))
@@ -1178,6 +1383,7 @@ document.addEventListener('keydown', e => {
   const el = S.sel && elAt(S.sel.idx);
   if (mod && k === 'd' && el) {
     e.preventDefault();
+    if (isLocked(el) || el.closest('layer[visible="false"]')) return status("Its layer is hidden or locked: the copy can't go there.", true);
     return editSel((x, doc) => {
       const c = x.cloneNode(true);
       for (const e of [c, ...c.getElementsByTagName('*')]) e.removeAttribute('id');  // a room's holes too

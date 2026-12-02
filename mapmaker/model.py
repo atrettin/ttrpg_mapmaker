@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,7 +28,18 @@ ELEMENT_MANIPULATORS = {
     "door": ["move", "segment_ends"],
     "label": ["move"],
 }
-OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link"}
+# drop shadow numbers: defaults (cells, degrees) reproduce the original fixed shadow (0.06 down-right)
+SHADOW_DEFAULTS = {
+    "shadow_opacity": 0.5,
+    "shadow_blur": 0.06,
+    "shadow_distance": math.hypot(0.06, 0.06),
+    "shadow_angle": 45.0,
+}
+SHADOW_MAX = {"shadow_opacity": 1.0}  # the others only need to be >= 0 (angle: any finite number)
+SHADOW_ATTRS = ("shadow", *SHADOW_DEFAULTS)
+LIGHT_INTENSITY_MAX = 2.0
+LIGHT_ATTRS = ("light", "light_radius", "light_color", "light_intensity")
+OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link", *SHADOW_ATTRS, *LIGHT_ATTRS}
 # Template for a new map (`mapmaker new`, and New map… in the GUI).
 NEW_MAP = """<map version="1" name="{name}" width="{width:g}" height="{height:g}" ppc="{ppc}">
   <include src="{include}"/>
@@ -129,7 +141,8 @@ class Klass:
     blocks_movement: bool
     blocks_sight: bool
     shadow: bool
-    light: tuple[float, str] | None
+    shadow_style: dict  # SHADOW_DEFAULTS, overridden by the class's own attributes
+    light: tuple[float, str, float] | None  # (radius, color, intensity) of the <light> child
     file: Path
     chain: list[str] = field(default_factory=list)
     manipulators: list[str] = field(default_factory=list)
@@ -195,6 +208,7 @@ class Hole:
     smooth: bool = False
     flip: bool = True  # walls face out of the hole, into the room
     ao_side: str = "both"
+    ambient: float | None = None  # light level of the hole's area (and what lies over it); None = the room's
     edge_props: dict[int, Edge] = field(default_factory=dict)
 
 
@@ -233,6 +247,7 @@ class Line:
     edge_props: dict[int, Edge] = field(default_factory=dict)
     blocks_sight: bool = False  # the centre line casts shadows and exports as line of sight (a curtain)
     ao_side: str = "both"  # see LINE_AO_SIDES
+    ambient: float | None = None  # light level over the whole band, whatever lies beneath; None = what lies beneath
 
 
 @dataclass
@@ -247,6 +262,8 @@ class Obj:
     variant: int | None
     desc: str
     params: dict
+    shadow: dict = field(default_factory=dict)  # only the shadow attributes this instance sets
+    light: dict = field(default_factory=dict)  # only the light attributes this instance sets (LIGHT_ATTRS)
 
 
 @dataclass
@@ -292,7 +309,22 @@ class Map:
     @property
     def dark(self) -> bool:
         """Is any part below full light (then the lighting pass runs)?"""
-        return min(self.ambient, self.background_ambient, *(r.ambient for r in self.rooms)) < 1
+        return (
+            min(
+                self.ambient,
+                self.background_ambient,
+                *(r.ambient for r in self.rooms),
+                *(h.ambient for r in self.rooms for h in r.holes if h.ambient is not None and len(h.points) >= 3),
+                *(  # as lighting.ambient_regions: only what is drawn
+                    i.ambient
+                    for lay in self.layers
+                    if lay.visible
+                    for i in lay.items
+                    if isinstance(i, Line) and i.ambient is not None and len(i.points) >= 2
+                ),
+            )
+            < 1
+        )
 
     @property
     def root_dir(self) -> Path:
@@ -337,6 +369,45 @@ class _Ctx:
             return v == "true"
         self.err(el, f"'{attr}' must be true or false, got {v!r}")
         return default
+
+    def shadow(self, el) -> dict:
+        """The shadow attributes `el` sets (`shadow` bool, the numbers range-checked)."""
+        out = {}
+        if "shadow" in el.attrib:
+            out["shadow"] = self.bool(el, "shadow")
+        for a, default in SHADOW_DEFAULTS.items():
+            if a not in el.attrib:
+                continue
+            v = self.num(el, a, default)
+            top = SHADOW_MAX.get(a, math.inf)
+            if not math.isfinite(v) or (a != "shadow_angle" and not 0 <= v <= top):
+                self.err(
+                    el,
+                    f"'{a}' must be {f'between 0 and {top:g}' if top < math.inf else 'a non-negative number'}, got {el.get(a)!r}",
+                )
+                v = default
+            out[a] = v
+        return out
+
+    def light(self, el, names=("radius", "color", "intensity")) -> dict:
+        """The light values `el` sets, keyed radius/color/intensity (`names` = their attribute names), checked."""
+        out = {}
+        for key, a in zip(("radius", "color", "intensity"), names):
+            if a not in el.attrib:
+                continue
+            v = el.get(a)
+            if key == "color":
+                ok = re.fullmatch(r"#[0-9a-fA-F]{6}", v)
+                msg = "a colour like #ffd9a0"
+            else:
+                v = self.num(el, a, 1.0)
+                ok = math.isfinite(v) and (0 < v if key == "radius" else 0 <= v <= LIGHT_INTENSITY_MAX)
+                msg = "a positive number" if key == "radius" else f"between 0 and {LIGHT_INTENSITY_MAX:g}"
+            if ok:
+                out[key] = v
+            else:
+                self.err(el, f"'{a}' must be {msg}, got {el.get(a)!r}")
+        return out
 
     def point(self, el, attr):
         pts = self.points(el, attr, minimum=1)
@@ -458,15 +529,16 @@ def _parse_class(el, ctx: _Ctx):
                 ctx.err(c, "missing attribute 'key'")
             props[c.get("key", "")] = (c.text or "").strip()
         elif c.tag == "light":
-            light = (ctx.num(c, "radius"), c.get("color", "#ffffff"))
-            if not 0 < light[0] < float("inf"):  # also rejects nan
-                ctx.err(c, f"'radius' must be a positive number, got {c.get('radius')!r}")
-                light = None
+            if "radius" not in c.attrib:
+                ctx.err(c, "missing attribute 'radius'")
+            lv = ctx.light(c)
+            light = (lv["radius"], lv.get("color", "#ffffff"), lv.get("intensity", 1.0)) if "radius" in lv else None
         elif c.tag in ("param", "area", "line"):
             ctx.err(c, f"<{c.tag}> inside a class is not supported yet")
         else:
             ctx.warn(c, "unknown element, ignored")
     bm = ctx.bool(el, "blocks_movement")
+    sh = ctx.shadow(el)
     return Klass(
         cid,
         ext,
@@ -475,10 +547,32 @@ def _parse_class(el, ctx: _Ctx):
         props,
         bm,
         ctx.bool(el, "blocks_sight"),
-        ctx.bool(el, "shadow", default=bm),
+        sh.get("shadow", bm),
+        {a: sh.get(a, d) for a, d in SHADOW_DEFAULTS.items()},
         light,
         ctx.path,
     )
+
+
+def obj_light(ctx, c, k) -> dict:
+    """An <obj>'s light overrides, checked: `light` is a bool; light="true" needs a class with a <light>."""
+    out = ctx.light(c, LIGHT_ATTRS[1:])
+    out = {"light_" + a: v for a, v in out.items()}
+    if "light" in c.attrib:
+        out["light"] = ctx.bool(c, "light")
+        if out["light"] and k and not k.light:
+            ctx.err(c, f"light=\"true\": class '{k.id}' has no <light> to turn on; add one to the class")
+    return out
+
+
+def effective_light(m: Map, o: Obj) -> tuple[float, str, float] | None:
+    """(radius, color, intensity) of an object's light: the class's <light>, each value overridden by the instance's
+    light_* attributes; None if the class has none or the instance says light="false"."""
+    k = m.classes.get(o.cls)
+    if not k or not k.light or o.light.get("light") is False:
+        return None
+    r, c, i = k.light
+    return o.light.get("light_radius", r), o.light.get("light_color", c), o.light.get("light_intensity", i)
 
 
 def _resolve_classes(m: Map, r: Report):
@@ -722,6 +816,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             ctx.bool(h, "smooth"),
                             edge_props=edge_children(h),
                             ao_side=ao_side(h),
+                            ambient=ambient(h, room.ambient) if "ambient" in h.attrib else None,
                         )
                         # shortcut: tests the raw room polygon, not its smooth curve; upgrade if curved caves misfire
                         if (
@@ -788,6 +883,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             edge_children(c),
                             ctx.bool(c, "blocks_sight"),
                             ao_side(c, LINE_AO_SIDES),
+                            ambient(c, 1.0) if "ambient" in c.attrib else None,
                         )
                     )
                 elif c.tag == "obj":
@@ -816,6 +912,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             variant,
                             c.get("desc", ""),
                             params,
+                            ctx.shadow(c),
+                            obj_light(ctx, c, k),
                         )
                     )
                 elif c.tag == "label":
@@ -911,7 +1009,8 @@ def classes_json(m: Map, url) -> dict:
                 "blocks_movement": k.blocks_movement,
                 "blocks_sight": k.blocks_sight,
                 "shadow": k.shadow,
-                "light": k.light and {"radius": k.light[0], "color": k.light[1]},
+                **k.shadow_style,
+                "light": k.light and dict(zip(("radius", "color", "intensity"), k.light)),
                 "sprites": [
                     {"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}
                     for s in k.sprites

@@ -6,7 +6,7 @@ import base64
 import json
 import math
 
-from .model import Line, Map, Obj
+from .model import Line, Map, Obj, effective_light
 from .render import line_widths, render_png, wall_segments
 
 xy = lambda p: {"x": round(p[0], 4), "y": round(p[1], 4)}
@@ -53,13 +53,13 @@ def to_dd2vtt(m: Map) -> dict:
             k = m.classes[it.cls]
             if k.blocks_sight and (outline := _obj_outline(m, it)):
                 obj_los.append([xy(p) for p in outline])
-            if k.light:
-                radius, color = k.light
+            if lt := effective_light(m, it):
+                radius, color, intensity = lt
                 lights.append(
                     {
                         "position": xy((it.x, it.y)),
                         "range": radius,
-                        "intensity": 1,
+                        "intensity": intensity,
                         "color": "ff" + color.lstrip("#").lower(),
                         "shadows": True,
                     }
@@ -76,7 +76,7 @@ def to_dd2vtt(m: Map) -> dict:
         "portals": portals,
         "environment": {"baked_lighting": False, "ambient_light": "ff" + f"{round(255 * m.ambient):02x}" * 3},
         "lights": lights,
-        "image": base64.b64encode(render_png(m, lighting=False)).decode(),  # the VTT does the lighting
+        "image": base64.b64encode(render_png(m, lighting=False, shadows=False)).decode(),  # the VTT does lighting
     }
 
 

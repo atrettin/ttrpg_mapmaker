@@ -45,10 +45,18 @@ def signed_area(pts) -> float:
     return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1])) / 2
 
 
-def _tangent(at, i):
-    """Catmull-Rom tangent at vertex i, from its neighbouring points (whatever their edges are). A per-vertex
-    corner mode would go here."""
-    return tuple((c - a) / 2 for a, c in zip(at(i - 1), at(i + 1)))
+def _tangents(at, i):
+    """Centripetal Catmull-Rom (alpha 0.5) tangents at both ends of edge i -> i+1, scaled to that edge's [0, 1]
+    parameter, from the neighbouring points (whatever their edges are). Knot gaps are sqrt(distance), so uneven edges
+    don't overshoot or loop. A zero-length neighbour edge (an open end repeats its point) borrows this edge's gap.
+    A per-vertex corner mode would go here."""
+    p0, p1, p2, p3 = at(i - 1), at(i), at(i + 1), at(i + 2)
+    gap = lambda a, b: math.hypot(b[0] - a[0], b[1] - a[1]) ** 0.5
+    d1 = gap(p1, p2) or 1
+    d0, d2 = gap(p0, p1) or d1, gap(p2, p3) or d1
+    m1 = tuple(d1 * ((b - a) / d0 - (c - a) / (d0 + d1) + (c - b) / d1) for a, b, c in zip(p0, p1, p2))
+    m2 = tuple(d1 * ((c - b) / d1 - (e - b) / (d1 + d2) + (e - c) / d2) for b, c, e in zip(p1, p2, p3))
+    return m1, m2
 
 
 def _smooth(pts, closed, n=8, curved=None):
@@ -69,7 +77,7 @@ def _smooth_cached(pts, closed, n, curved):
             out.append(tuple(pts[i]))
             src.append(i)
             continue
-        p1, p2, m1, m2 = at(i), at(i + 1), _tangent(at, i), _tangent(at, i + 1)
+        p1, p2, (m1, m2) = at(i), at(i + 1), _tangents(at, i)
         for k in range(n):
             t = k / n
             h00, h10, h01, h11 = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, 3 * t**2 - 2 * t**3, t**3 - t**2
@@ -79,10 +87,9 @@ def _smooth_cached(pts, closed, n, curved):
 
 
 def smooth(pts, closed, n=8, curved=None):
-    """A uniform Catmull-Rom curve through pts, n points per curved edge; `curved` (per edge, None = all) leaves
+    """A centripetal Catmull-Rom curve through pts, n points per curved edge; `curved` (per edge, None = all) leaves
     the other edges straight (one segment each). Interpolates every coordinate of each point tuple. Open ends
     repeat their end point."""
-    # shortcut: uniform (not centripetal) parametrisation can overshoot on very uneven edges; upgrade if caves loop
     return _smooth(pts, closed, n, curved)[0]
 
 
@@ -463,15 +470,19 @@ def _pattern(pid, mat, kind, href) -> str:
     )
 
 
-def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True) -> str:
+def render_svg(
+    m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True, shadows: bool = True
+) -> str:
     """href(path) -> URL used in <image>. editor=True adds data-idx hooks and shows invisible things.
-    lighting=False skips the darkness/light pass (it only runs when some ambient < 1)."""
+    lighting=False skips the darkness/light pass (it only runs when some ambient < 1); shadows=False the drop shadows.
+    """
     out = []
     w, h = m.width, m.height
     out.append(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_f(w)} {_f(h)}" '
         f'width="{int(w * m.ppc)}" height="{int(h * m.ppc)}">'
     )
+    drops = {} if shadows else None  # filter id -> <filter>: one per distinct drop shadow look
     used = {}  # pattern id -> (material, kind): only patterns the map uses go into <defs>
     defs_at = len(out)
 
@@ -531,10 +542,11 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                 out.append(f'<polygon{di(ho.idx)} points="{_pts(pts)}" fill="#000" fill-opacity="0"/>')
             # an abyss rim (edges without a wall): on the floor around the hole, the image's top edge facing in
             out += _rims(m, ho, pts, fill, di(ho.idx), lambda e, ho=ho: edge_wall(ho, e) == "")
+    ao_out = []
     if m.ao:
-        from .lighting import ao_svg  # late import: lighting imports render
+        from .lighting import ao_shape, ao_svg, ao_use, obj_shape  # late import: lighting imports render
 
-        out += ao_svg(m)
+        out += (ao_out := ao_svg(m))
     # all wall cores first, then all surfaces: a surface is never covered by another wall's core
     rings = list(wall_rings(m))
     ring_segs = [list(ring_segments(m, *ring)) for ring in rings]
@@ -595,12 +607,27 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
             )
 
     # object layers in document order; labels go on top of everything, lighting included, so they stay readable
-    labels = []
+    labels, aos = [], 0
+    # the drawn lines and areas not yet given their AO: it goes on top of them in one <use>, flushed only when an
+    # object lands on them (objects stay unshaded) and before the lighting
+    run = []
+
+    def flush():
+        nonlocal aos
+        if run and ao_out:
+            out.append(ao_use(aos, shapely.union_all(run, grid_size=geometry.GRID)))
+            aos += 1
+        run.clear()
+
     for lay in m.layers:
         if not lay.visible:
             continue
         out.append(f'<g data-layer="{escape(lay.id)}">' if editor else "<g>")
         for it in lay.items:
+            if isinstance(it, Obj) and run:
+                run[:] = [shapely.union_all(run)]  # collapsed, so many objects do not re-union every outline
+                if run[0].intersects(obj_shape(m, it)):
+                    flush()
             if isinstance(it, Area):
                 f, pts = fill(it.material, plane=True), shape(it)
                 if f and len(pts) >= 3:
@@ -614,12 +641,16 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                     else:
                         out.append(f'<polygon{di(it.idx)} points="{_pts(pts)}" fill="{f}"/>')
                     out += _rims(m, it, pts, fill, di(it.idx))  # just outside the polygon
+                    if ao_out:
+                        run.append(ao_shape(m, it))
             elif isinstance(it, Line):
                 mat = m.materials.get(it.material)
                 if mat and mat.src:
                     out += _line_bands(m, it, fill, di(it.idx))
+                    if ao_out:
+                        run.append(ao_shape(m, it))
             elif isinstance(it, Obj):
-                out.append(_obj(m, it, href, di))
+                out.append(_obj(m, it, href, di, drops))
             elif isinstance(it, Label):
                 labels.append(
                     f'<text{di(it.idx)} x="{_f(it.x)}" y="{_f(it.y)}" font-size="{_f(it.size)}" '
@@ -628,8 +659,9 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
                     f"{escape(it.text)}</text>"
                 )
         out.append("</g>")
+    flush()
 
-    drop = DROP_FILTER if any("url(#drop)" in x for x in out) else ""
+    drop = "".join(drops.values()) if drops else ""
     out.insert(
         defs_at,
         "<defs>" + "".join(_pattern(pid, mat, kind, href) for pid, (mat, kind) in used.items()) + drop + "</defs>",
@@ -645,17 +677,35 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     return "\n".join(out)
 
 
-DROP_DX = DROP_DY = 0.06  # shadow offset, map cells (down-right)
-DROP_BLUR = 0.06  # shadow blur stdDeviation, map cells
-DROP_OPACITY = 0.5  # shadow darkness
-DROP_FILTER = (
-    '<filter id="drop" x="-50%" y="-50%" width="200%" height="200%">'
-    f'<feDropShadow dx="{DROP_DX}" dy="{DROP_DY}" stdDeviation="{DROP_BLUR}" flood-color="#000" '
-    f'flood-opacity="{DROP_OPACITY}"/></filter>'
-)
+DROP_DEFAULT = [0.5, 0.06, 0.06, 0.06]  # opacity, blur, dx, dy: the original fixed look
 
 
-def _obj(m: Map, o: Obj, href, di) -> str:
+def _drop_filter(op, blur, dx, dy) -> tuple[str, str]:
+    """(id, <filter>) for one shadow look; the id is made of the values so equal looks share one filter. The
+    default look keeps the id "drop"."""
+    vals = [round(v, 3) for v in (op, blur, dx, dy)]  # 3 places: the GUI's 0.085 distance shares the default filter
+    name = "_".join(f"{v:g}".replace("-", "m").replace(".", "p") for v in vals)
+    fid = "drop" if vals == DROP_DEFAULT else f"drop_{name}"
+    # a long shadow needs room beyond the object's box; a short one doesn't (a bigger region costs resvg per object)
+    lo, size = (-100, 300) if math.hypot(dx, dy) + 3 * blur > 0.3 else (-50, 200)
+    return fid, (
+        f'<filter id="{fid}" x="{lo}%" y="{lo}%" width="{size}%" height="{size}%">'
+        f'<feDropShadow dx="{vals[2]:g}" dy="{vals[3]:g}" stdDeviation="{vals[1]:g}" flood-color="#000" '
+        f'flood-opacity="{vals[0]:g}"/></filter>'
+    )
+
+
+def _shadow_look(k, o: Obj):
+    """(opacity, blur, dx, dy) of an object's drop shadow in map space, or None. The instance overrides the class."""
+    if not (k and o.shadow.get("shadow", k.shadow)):
+        return None
+    st = k.shadow_style | {a: v for a, v in o.shadow.items() if a != "shadow"}
+    ang = math.radians(st["shadow_angle"])
+    d = st["shadow_distance"]
+    return st["shadow_opacity"], st["shadow_blur"], d * math.cos(ang), d * math.sin(ang)
+
+
+def _obj(m: Map, o: Obj, href, di, drops: dict | None) -> str:
     k = m.classes.get(o.cls)
     tf = (
         f"translate({_f(o.x)},{_f(o.y)}) rotate({_f(o.rot)}) "
@@ -677,7 +727,13 @@ def _obj(m: Map, o: Obj, href, di) -> str:
         )
     g = f'<g{di(o.idx)} transform="{tf}">{"".join(body)}</g>'
     # the filter wraps the transform group so the offset stays in map space
-    return f'<g filter="url(#drop)">{g}</g>' if k and k.shadow else g
+    look = _shadow_look(k, o) if drops is not None else None
+    if not look:
+        return g
+    fid, filt = _drop_filter(*look)
+    if drops is not None:
+        drops[fid] = filt
+    return f'<g filter="url(#{fid})">{g}</g>'
 
 
 def grid_svg(w, h) -> str:
@@ -700,9 +756,9 @@ def data_uri(path: Path) -> str:
     return f"data:{MIME.get(path.suffix.lower(), 'image/png')};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
-def render_png(m: Map, grid: bool = False, lighting: bool = True) -> bytes:
+def render_png(m: Map, grid: bool = False, lighting: bool = True, shadows: bool = True) -> bytes:
     import resvg_py
 
     cache = {}
     href = lambda p: cache.setdefault(p, data_uri(p))
-    return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid, lighting=lighting)))
+    return bytes(resvg_py.svg_to_bytes(svg_string=render_svg(m, href, grid=grid, lighting=lighting, shadows=shadows)))

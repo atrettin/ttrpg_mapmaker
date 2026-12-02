@@ -11,7 +11,7 @@ import shapely
 
 from . import geometry
 from .export import _obj_outline
-from .model import Area, Line, Map, Obj, edge_ao_side
+from .model import Area, Line, Map, Obj, edge_ao_side, effective_light
 from .render import _f, _pts, _region, edge_of, floor_order, line_widths, merge_groups, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
@@ -122,21 +122,18 @@ def occluders(m: Map, skip=None, one_sided=None):
 
 
 def lights(m: Map):
-    """(obj, radius, color) for every object whose class has a <light> (hidden layers too: the light is the object's
+    """(obj, radius, color, intensity) for every object with a light (hidden layers too: the light is the object's
     property, not its picture)."""
-    return [
-        (it, *k.light)
-        for lay in m.layers
-        for it in lay.items
-        if isinstance(it, Obj) and (k := m.classes.get(it.cls)) and k.light
-    ]
+    return [(it, *lt) for lay in m.layers for it in lay.items if isinstance(it, Obj) and (lt := effective_light(m, it))]
 
 
-def line_outline(m: Map, ln: Line):
+def line_outline(m: Map, ln: Line, exact: bool = False):
     """The outline of a line's band: a quad per segment, discs at the joints (round joins; good enough to clip
-    light to)."""
+    light to). exact=True (for AO) has no discs, so the band's square ends stay square, and a wedge at each joint
+    instead."""
     pts, ws = line_widths(m, ln)
-    parts = [shapely.Point(p[:2]).buffer(w / 2) for p, w in zip(pts, ws) if w > 0]
+    parts = [] if exact else [shapely.Point(p[:2]).buffer(w / 2) for p, w in zip(pts, ws) if w > 0]
+    quads = []  # (left start, left end, right end, right start) per segment
     for (a, b), (wa, wb) in zip(itertools.pairwise(pts), itertools.pairwise(ws)):
         dx, dy = b[0] - a[0], b[1] - a[1]
         n = math.hypot(dx, dy)
@@ -144,8 +141,12 @@ def line_outline(m: Map, ln: Line):
             nx, ny = -dy / n / 2, dx / n / 2
             q = [(a[0] + nx * wa, a[1] + ny * wa), (b[0] + nx * wb, b[1] + ny * wb)]
             q += [(b[0] - nx * wb, b[1] - ny * wb), (a[0] - nx * wa, a[1] - ny * wa)]
+            quads.append((b, q))
             parts.append(shapely.Polygon(q))
-    return shapely.union_all(parts)
+    if exact:
+        for (p, q), (_, r) in itertools.pairwise(quads):
+            parts += [shapely.Polygon([p[:2], q[1], r[0]]), shapely.Polygon([p[:2], q[2], r[3]])]
+    return shapely.union_all([g.buffer(0) for g in parts])
 
 
 def lit_geometry(m: Map):
@@ -176,21 +177,37 @@ def ambient_regions(m: Map):
     add = lambda a, g: regions.__setitem__(1 - a, shapely.union(regions.get(1 - a, shapely.Polygon()), g))
     for r in reversed(floor_order(m)):
         # on lit ground a walled hole (a courtyard) is outdoors, at the background's level; an abyss stays the room's
-        yards = [shape(h) for h in r.holes if m.background_lit and h.wall != "" and len(h.points) >= 3]
+        # a hole with its own `ambient` has that level, and so does what lies over it
+        own = [(h, geometry.polygon(shape(h))) for h in r.holes if h.ambient is not None and len(h.points) >= 3]
+        yards = [
+            shape(h) for h in r.holes if m.background_lit and h.wall != "" and h.ambient is None and len(h.points) >= 3
+        ]
         outline = geometry.polygon(shape(r), yards)
-        add(r.ambient, outline.difference(covered))
-        covered = covered.union(outline)
+        add(r.ambient, outline.difference(shapely.union_all([covered, *(g for _, g in own)])))
+        for h, g in own:
+            add(h.ambient, g.difference(covered))
+        covered = covered.union(outline).union(shapely.union_all([g for _, g in own]))
     add(m.background_ambient, shapely.box(0, 0, m.width, m.height).difference(covered))
+    # a line with its own `ambient` overrides whatever lies beneath it; later lines cover earlier ones
+    for lay in m.layers:
+        for it in lay.items if lay.visible else ():
+            if isinstance(it, Line) and it.ambient is not None and len(it.points) >= 2:
+                band = line_outline(m, it, exact=True)
+                for d in list(regions):
+                    regions[d] = regions[d].difference(band)
+                add(it.ambient, band)
     return {d: g for d, g in regions.items() if d > 0 and not g.is_empty}
 
 
 def ao_svg(m: Map) -> list[str]:
     """Ambient occlusion: occluder segments as blurred black strokes, clipped to what is lit, at opacity `ao`.
     Overlapping blurs add up, so corners and narrow gaps come out darker."""
-    lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
+    lit_all = lit_geometry(m)
+    # the floor's AO stops at the lines and areas that are drawn: their own AO (ao_use) covers them, once
+    lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_all.difference(drawn_union(m))))
     sided = []
     both = occluders(m, one_sided=sided)
-    if not lit or not (both or sided):
+    if lit_all.is_empty or not (both or sided):
         return []
     w, h = _f(m.width), _f(m.height)
     stroke = lambda segs, f="aoblur": (
@@ -223,14 +240,54 @@ def ao_svg(m: Map) -> list[str]:
         defs += f'<filter id="aoblur{n}" filterUnits="userSpaceOnUse" {_region([p for s in segs for p in s], pad)}>'
         defs += f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter>'
         body += f'<g clip-path="url(#aoside{n})">{stroke(segs, f"aoblur{n}")}</g>'
+    # the strokes are built once (aosrc) and used per clip: the floor's, then each run of lines and areas (ao_use)
     return [
         (
             f'<defs><clipPath id="aoclip"><path d="{lit}" clip-rule="evenodd"/></clipPath>{defs}'
             f'<filter id="aoblur" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
-            f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter></defs>'
-            f'<g id="ao" clip-path="url(#aoclip)" pointer-events="none">{body}</g>'
+            f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter><g id="aosrc">{body}</g></defs>'
+            f'<use id="ao" href="#aosrc" clip-path="url(#aoclip)" pointer-events="none"/>'
         )
     ]
+
+
+def ao_shape(m: Map, it):
+    """The outline an area or line is drawn in (AO clips to it)."""
+    return geometry.polygon(shape(it)) if isinstance(it, Area) else line_outline(m, it, exact=True)
+
+
+def drawn_union(m: Map):
+    """The union of ao_shape over the areas and lines render actually draws (visible layers; a line or area needs its
+    material's image; an area at least 3 points): the same filter as render_svg's AO runs."""
+    parts = []
+    for lay in m.layers:
+        for it in lay.items if lay.visible else ():
+            mat = m.materials.get(it.material) if isinstance(it, (Area, Line)) else None
+            if mat and mat.src and (len(it.points) >= 3 if isinstance(it, Area) else len(it.points) >= 2):  # type: ignore
+                parts.append(ao_shape(m, it))
+    return shapely.union_all(parts, grid_size=geometry.GRID)
+
+
+def obj_shape(m: Map, o: Obj):
+    """A conservative hull of an object's sprites, rotated and scaled, plus a margin for its drop shadow."""
+    k = m.classes.get(o.cls)
+    c, sn, fx = math.cos(math.radians(o.rot)), math.sin(math.radians(o.rot)), -1 if o.flip else 1
+    pts = []
+    for s in k.sprites if k else ():
+        for x, y in ((s.x, s.y), (s.x + s.w, s.y), (s.x + s.w, s.y + s.h), (s.x, s.y + s.h)):
+            x, y = x * o.scale * fx, y * o.scale
+            pts.append((o.x + x * c - y * sn, o.y + x * sn + y * c))
+    return shapely.MultiPoint(pts).convex_hull.buffer(0.3) if pts else shapely.Polygon()
+
+
+def ao_use(n: int, region) -> str:
+    """The AO again, over just `region` (the lines and areas drawn since the last flush; drawn on top of the floor,
+    so the floor's AO does not reach them). Objects drawn after stay unshaded."""
+    clip = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(region))
+    return (
+        f'<clipPath id="aoc{n}"><path d="{clip}" clip-rule="evenodd"/></clipPath>'
+        f'<use href="#aosrc" clip-path="url(#aoc{n})" pointer-events="none"/>'
+    )
 
 
 def lighting_svg(m: Map) -> list[str]:
@@ -242,7 +299,7 @@ def lighting_svg(m: Map) -> list[str]:
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
     every = occluders(m)  # once: smoothing the walls is the slow part; only a blocks_sight light needs its own list
-    for i, (o, radius, color) in enumerate(lights(m)):
+    for i, (o, radius, color, power) in enumerate(lights(m)):
         color = escape(color)
         k = m.classes.get(o.cls)
         segs = occluders(m, skip=o) if k and k.blocks_sight else every
@@ -256,15 +313,18 @@ def lighting_svg(m: Map) -> list[str]:
             f'<stop offset="0" stop-color="#000"/><stop offset="0.5" stop-color="#000" stop-opacity="0.7"/>'
             f'<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
             f'<radialGradient id="lk{i}" gradientUnits="userSpaceOnUse" {c}>'
-            f'<stop offset="0" stop-color="{color}" stop-opacity="{GLOW_OPACITY}"/>'
+            f'<stop offset="0" stop-color="{color}" stop-opacity="{_f(GLOW_OPACITY * power)}"/>'
             f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></radialGradient>'
         )
-        cuts.append(f'<circle {c} fill="url(#lg{i})" clip-path="url(#lc{i})"/>')
+        cut = f' fill-opacity="{_f(min(1, power))}"' if power != 1 else ""  # intensity > 1 only brightens the glow
+        cuts.append(f'<circle {c} fill="url(#lg{i})"{cut} clip-path="url(#lc{i})"/>')
         glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
         if not bounce.is_empty:
             rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(bounce))
             defs.append(f'<clipPath id="lb{i}"><path d="{rings}" clip-rule="evenodd"/></clipPath>')
-            bounces.append(f'<circle {c} fill="url(#lg{i})" fill-opacity="{BOUNCE}" clip-path="url(#lb{i})"/>')
+            bounces.append(
+                f'<circle {c} fill="url(#lg{i})" fill-opacity="{_f(BOUNCE * min(1, power))}" clip-path="url(#lb{i})"/>'
+            )
     region = f'filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"'
     defs.append(
         f'<filter id="lsoft" {region}><feGaussianBlur stdDeviation="{_f(SOFT)}"/></filter>'
