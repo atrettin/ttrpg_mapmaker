@@ -103,6 +103,9 @@ with "not supported yet", so turning them on later doesn't change existing files
 - **GM / player export split**: `<layer gm="true">` and `<label>` are accepted, but both exports still include
   everything.
 - **Window portals** in `.dd2vtt`.
+- **Per-layer images for Roll20**: `.dd2vtt` holds one flattened image (visible layers only), so layers can't be
+  toggled in the VTT. Option: export one transparent, map-sized PNG per layer next to the `.dd2vtt`; in Roll20 place
+  them over the map and show/hide them by moving them to/from the GM layer.
 - **Drop shadows in `.dd2vtt`** (Roll20): the export image has no drop shadows; options: bake them into the exported image behind an export option, or export them as a separate layer image.
 - **PDF print.**
 - **Line bands from shapely `buffer`** (cap and join styles) instead of the hand-made mitres in render.py.
