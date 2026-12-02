@@ -11,8 +11,8 @@ import shapely
 
 from . import geometry
 from .export import _obj_outline
-from .model import Area, Line, Map, Obj
-from .render import _f, _pts, line_widths, shape, wall_segments
+from .model import Area, Line, Map, Obj, edge_ao_side
+from .render import _f, _pts, _region, line_widths, merge_groups, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
@@ -92,9 +92,17 @@ def bounce_region(origin, segments, radius, poly):
     return shapely.union_all(parts).intersection(shapely.Point(origin).buffer(radius))
 
 
-def occluders(m: Map, skip=None):
-    """Light-blocking segments: walls, closed doors (openings let light through), outlines of blocks_sight objects and lines."""
-    segs = [(a, b) for _, a, b, *_ in wall_segments(m)]
+def occluders(m: Map, skip=None, one_sided=None):
+    """Light-blocking segments: walls, closed doors (openings let light through), outlines of blocks_sight objects and lines.
+    With a list as `one_sided`, walls whose ao_side is not "both" are left out of the result and appended to it as
+    (element, side, a, b) instead (for ao_svg)."""
+    segs = []
+    for el, a, b, *_, edge in wall_segments(m):
+        side = edge_ao_side(el, edge) if one_sided is not None else "both"
+        if one_sided is None or side == "both":
+            segs.append((a, b))
+        else:
+            one_sided.append((el, side, a, b))
     segs += [(d.a, d.b) for d in m.doors if d.kind == "door"]
     for lay in m.layers:
         for it in lay.items:
@@ -171,17 +179,38 @@ def ao_svg(m: Map) -> list[str]:
     """Ambient occlusion: occluder segments as blurred black strokes, clipped to what is lit, at opacity `ao`.
     Overlapping blurs add up, so corners and narrow gaps come out darker."""
     lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
-    d = " ".join(f"M{_pts([p, q])}" for p, q in occluders(m))
-    if not lit or not d:
+    sided = []
+    both = occluders(m, one_sided=sided)
+    if not lit or not (both or sided):
         return []
     w, h = _f(m.width), _f(m.height)
+    stroke = lambda segs, f="aoblur": (
+        f'<g filter="url(#{f})" opacity="{_f(m.ao)}"><path d="{" ".join(f"M{_pts([p, q])}" for p, q in segs)}" '
+        f'fill="none" stroke="#000" stroke-width="{_f(AO_WIDTH)}" stroke-linecap="round"/></g>'
+    )
+    defs, body = "", stroke(both) if both else ""
+    # one-sided walls: one group per (room or merge group or hole, side), clipped to that side of its outline
+    groups, merged = {}, merge_groups(m)
+    for el, side, a, b in sided:
+        key = getattr(el, "merge", None) or id(el)
+        groups.setdefault((key, side), (el, side, []))[2].append((a, b))
+    pad = 3 * AO_SPREAD + AO_WIDTH
+    for n, ((key, _), (el, side, segs)) in enumerate(groups.items()):
+        members = merged[key] if isinstance(key, str) else [el]
+        poly = shapely.union_all([geometry.polygon(shape(r)) for r in members])
+        region = poly if side == "inside" else shapely.box(0, 0, m.width, m.height).difference(poly)
+        path = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(region))
+        # its own filter region: a full-map blur per group made many platforms very slow
+        defs += f'<clipPath id="aoside{n}"><path d="{path}" clip-rule="evenodd"/></clipPath>'
+        defs += f'<filter id="aoblur{n}" filterUnits="userSpaceOnUse" {_region([p for s in segs for p in s], pad)}>'
+        defs += f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter>'
+        body += f'<g clip-path="url(#aoside{n})">{stroke(segs, f"aoblur{n}")}</g>'
     return [
         (
-            f'<defs><clipPath id="aoclip"><path d="{lit}" clip-rule="evenodd"/></clipPath>'
+            f'<defs><clipPath id="aoclip"><path d="{lit}" clip-rule="evenodd"/></clipPath>{defs}'
             f'<filter id="aoblur" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
             f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter></defs>'
-            f'<g id="ao" clip-path="url(#aoclip)" pointer-events="none"><g filter="url(#aoblur)" opacity="{_f(m.ao)}">'
-            f'<path d="{d}" fill="none" stroke="#000" stroke-width="{_f(AO_WIDTH)}" stroke-linecap="round"/></g></g>'
+            f'<g id="ao" clip-path="url(#aoclip)" pointer-events="none">{body}</g>'
         )
     ]
 

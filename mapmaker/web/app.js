@@ -538,6 +538,7 @@ function renderInspector() {
   box.appendChild(h);
   const loc = locator(el);
   for (const a of el.getAttributeNames()) {
+    if (a === 'ao_side' && (el.tagName === 'room' || el.tagName === 'hole')) continue;  // has its select below
     const none = EMPTY_MEANS_NONE[a] ?? (el.tagName === 'hole' && a === 'wall' && "room's wall");  // wall="" = abyss
     if (none) {
       const l = field(box, `${a} (empty = none)`, el.getAttribute(a), v => editEl(S.mapPath, loc, e => e.setAttribute(a, v)));
@@ -548,6 +549,10 @@ function renderInspector() {
       continue;
     }
     field(box, a, el.getAttribute(a), v => editEl(S.mapPath, loc, e => setAttrs(e, { [a]: v })), a === 'desc');
+  }
+  if (el.tagName === 'room' || el.tagName === 'hole') {  // which side of the outline its walls cast AO on
+    const own = el.getAttribute('ao_side');
+    aoSideSelect(box, own ?? 'both', null, v => editEl(S.mapPath, loc, e => setAttrs(e, { ao_side: v === 'both' ? null : v })));
   }
   if (el.tagName === 'room' && !el.hasAttribute('ambient')) {  // light level away from lights; the map's if unset
     field(box, `ambient (0–1, empty = map's ${mapDoc().documentElement.getAttribute('ambient') ?? '1'})`, '',
@@ -624,6 +629,20 @@ function toggleEdgeSmooth(el, i) {
   editEdge(i, { smooth: !now === own ? null : String(!now) });
 }
 
+// "AO side" select; `inherit` = label of the extra first option (null: none) that is reported as null.
+function aoSideSelect(box, value, inherit, onChange) {
+  const l = document.createElement('label');
+  l.innerHTML = '<span>ao_side</span>';
+  const sel = document.createElement('select');
+  if (inherit) sel.add(new Option(inherit, ''));
+  for (const v of ['both', 'outside', 'inside']) sel.add(new Option(v, v));
+  sel.value = value;
+  sel.title = 'Which side of the outline its walls darken (ambient occlusion): a raised stage is "outside"';
+  sel.onchange = () => onChange(sel.value === '' ? null : sel.value);
+  l.appendChild(sel);
+  box.appendChild(l);
+}
+
 function renderEdge(box, el, i) {
   const n = parsePts(el.getAttribute('points')).length, id = el.getAttribute('id');
   sub(box, `<${el.tagName}${id ? ` id="${id}"` : ''}> · edge ${i}`);
@@ -647,6 +666,10 @@ function renderEdge(box, el, i) {
     sel.onchange = () => editEdge(i, { [a]: sel.value === '\u0000inherit' ? null : sel.value });
     l.appendChild(sel);
     box.appendChild(l);
+  }
+  if (el.tagName === 'room' || el.tagName === 'hole') {
+    aoSideSelect(box, e?.getAttribute('ao_side') ?? '', `inherit (${el.getAttribute('ao_side') ?? 'both'})`,
+      v => editEdge(i, { ao_side: v }));
   }
   field(box, 'desc (optional)', e?.getAttribute('desc'), v => editEdge(i, { desc: v || null }), true);
   if (e) button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); }));

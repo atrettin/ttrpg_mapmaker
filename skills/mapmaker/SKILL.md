@@ -145,7 +145,9 @@ Library definitions:
   VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
 - **Ambient occlusion**: `ao` on `<map>` (0 to 1, default 0 = off, try 0.4) darkens floors near walls, closed doors
   and `blocks_sight` objects, more in corners and narrow gaps. It works at any `ambient`; objects drawn on the floor
-  are not shaded.
+  are not shaded. `ao_side` on a `<room>`, `<hole>` or `<edge i>` (`both` default, `outside`, `inside`; relative to
+  the polygon, an `<edge>` overrides its element) limits the shading from those walls to one side: a raised stage in
+  a hall is `ao_side="outside"` (shades the hall floor, not its own top), a sunken pit (hole) `ao_side="inside"`.
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.

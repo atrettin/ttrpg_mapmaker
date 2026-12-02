@@ -639,6 +639,39 @@ def test_ambient_occlusion(tmp_path):
     assert any("'ao'" in e for e in load(mp)[1].errors)
 
 
+def test_ao_side(tmp_path):
+    mp = copy_example(tmp_path).with_name("ao.map.xml")
+
+    def make(rooms, ao="0.8"):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50" ao="{ao}"><include src="library.xml"/><base>'
+            f'<room floor="carpet" wall="brick" points="0,0 12,0 12,12 0,12"/>{rooms}</base></map>'
+        )
+        m, r = load(mp)
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return r, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    stage = '<room floor="carpet" wall="brick" points="4,4 8,4 8,8 4,8"{}>{}</room>'
+    _, base = make(stage.format("", ""), ao="0")  # unshaded reference: the carpet texture varies
+    r, px = make(stage.format("", ""))
+    assert r.errors == [] and px(3.8, 6) < base(3.8, 6) and px(4.2, 6) < base(4.2, 6)  # both sides of the wall
+    _, px = make(stage.format(' ao_side="outside"', ""))
+    assert px(4.2, 6) == base(4.2, 6) and px(3.8, 6) < base(3.8, 6)  # none on the stage's top
+    _, px = make(stage.format(' ao_side="inside"', ""))
+    assert px(4.2, 6) < base(4.2, 6) and px(3.8, 6) == base(3.8, 6)
+    _, px = make(stage.format(' ao_side="outside"', '<edge i="0" ao_side="both"/>'))  # edge 0 runs along y=4
+    assert px(6, 4.2) < base(6, 4.2) and px(4.2, 6) == base(4.2, 6)
+    # a stage of two merged rooms: no AO on its top near the seam
+    two = (
+        '<room floor="carpet" wall="brick" merge="s" ao_side="outside" points="4,4 7,4 7,8 4,8"/>'
+        '<room floor="carpet" wall="brick" merge="s" ao_side="outside" points="6,5 9,5 9,8 6,8"/>'
+    )
+    _, base = make(two, ao="0")
+    _, px = make(two)
+    assert px(7.2, 5.2) == base(7.2, 5.2) and px(6.8, 4.8) == base(6.8, 4.8)
+    assert any("ao_side" in e for e in make(stage.format(' ao_side="sideways"', ""))[0].errors)
+
+
 def test_drop_shadow(tmp_path):
     mp = copy_example(tmp_path)
     lib = mp.parent / "library.xml"
