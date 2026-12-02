@@ -147,8 +147,9 @@ class Edge:
     ao_side: str | None = None  # room/hole: see AO_SIDES
 
 
-AO_SIDES = ("both", "outside", "inside")  # which side of a room/hole outline its walls cast ambient occlusion on
-LINE_AO_SIDES = ("both", "left", "right")  # the same for a blocks_sight line, relative to its direction of travel
+# which side of a room/hole outline its walls cast ambient occlusion on ("none": no AO from them)
+AO_SIDES = ("both", "outside", "inside", "none")
+LINE_AO_SIDES = ("both", "left", "right", "none")  # the same for a blocks_sight line, by direction of travel
 
 
 # attributes an <edge> may carry, per parent element

@@ -41,7 +41,7 @@ export function curvedOf(el) {
   return c;
 }
 const num = (el, a, d = 0) => (el.hasAttribute(a) ? +el.getAttribute(a) : d);
-const snap = (v, ctx) => (ctx.free || !ctx.step ? v : Math.round(v / ctx.step) * ctx.step); // ctx.step: grid step in cells, 0 = off
+const snap = (v, ctx, step = ctx.step ?? 1) => (ctx.free || !step ? v : Math.round(v / step) * step); // ctx.step: grid step in cells (default 1), 0 = off
 // A line point's band width: its own third value, else width=, else the material's thickness (ctx.thickness).
 const widthAt = (el, ctx, p) => p[2] ?? (num(el, 'width') || ctx.thickness || 0.25);
 // Unit normal (right of travel) at vertex i of an open polyline; on a smooth line, the curve's own tangent there.

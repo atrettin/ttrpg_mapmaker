@@ -12,7 +12,7 @@ import shapely
 from . import geometry
 from .export import _obj_outline
 from .model import Area, Line, Map, Obj, edge_ao_side
-from .render import _f, _pts, _region, edge_of, line_widths, merge_groups, shape, wall_segments
+from .render import _f, _pts, _region, edge_of, floor_order, line_widths, merge_groups, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
@@ -94,14 +94,14 @@ def bounce_region(origin, segments, radius, poly):
 
 def occluders(m: Map, skip=None, one_sided=None):
     """Light-blocking segments: walls, closed doors (openings let light through), outlines of blocks_sight objects and lines.
-    With a list as `one_sided`, walls whose ao_side is not "both" are left out of the result and appended to it as
-    (element, side, a, b) instead (for ao_svg)."""
+    With a list as `one_sided` (for ao_svg), walls whose ao_side is not "both" are left out of the result and appended
+    to it as (element, side, a, b) instead, and "none" walls are dropped."""
     segs = []
     for el, a, b, *_, edge in wall_segments(m):
         side = edge_ao_side(el, edge) if one_sided is not None else "both"
         if one_sided is None or side == "both":
             segs.append((a, b))
-        else:
+        elif side != "none":
             one_sided.append((el, side, a, b))
     segs += [(d.a, d.b) for d in m.doors if d.kind == "door"]
     for lay in m.layers:
@@ -112,7 +112,7 @@ def occluders(m: Map, skip=None, one_sided=None):
                     side = edge_ao_side(it, src[k]) if one_sided is not None else "both"
                     if one_sided is None or side == "both":
                         segs.append((a, b))
-                    else:
+                    elif side != "none":
                         one_sided.append((it, side, a, b))
             elif isinstance(it, Obj) and it is not skip:
                 k = m.classes.get(it.cls)
@@ -150,12 +150,12 @@ def line_outline(m: Map, ln: Line):
 
 def lit_geometry(m: Map):
     """Everything light falls on, as one union (one clip path: Chromium in VS Code mis-clips a clipPath
-    of many overlapping children): room floors, the background when it is ground (`<background lit>`; room holes
-    stay dark), and the areas and lines of visible layers (a bridge over an abyss, a path outside). Walls are
-    centred on the outline, so their inner half is lit."""
+    of many overlapping children): room floors, the background when it is ground (`<background lit>`; abyss holes
+    (`wall=""`) stay dark, a walled hole is that ground: a courtyard), and the areas and lines of visible layers (a
+    bridge over an abyss, a path outside). Walls are centred on the outline, so their inner half is lit."""
     parts = floors(m)
     if m.background_lit:
-        holes = [shape(h) for r in m.rooms for h in r.holes if len(h.points) >= 3]
+        holes = [shape(h) for r in m.rooms for h in r.holes if len(h.points) >= 3 and h.wall == ""]
         ground = shapely.box(0, 0, m.width, m.height)
         parts.append(ground.difference(shapely.union_all([geometry.polygon(h) for h in holes])) if holes else ground)
     for lay in m.layers:
@@ -169,12 +169,15 @@ def lit_geometry(m: Map):
 
 def ambient_regions(m: Map):
     """{darkness (1 - ambient): region}: each room at its own `ambient` (else the map's), holes included (a bridge
-    over an abyss matches the floor around it), the rest of the map at the background's. A later room covers an
-    earlier one. The regions only touch, so their seams sit on walls."""
+    over an abyss matches the floor around it), the rest of the map at the background's. A room covers the rooms
+    painted before it (render.floor_order: nested rooms on top, else map order). The regions only touch, so their
+    seams sit on walls."""
     regions, covered = {}, shapely.Polygon()
     add = lambda a, g: regions.__setitem__(1 - a, shapely.union(regions.get(1 - a, shapely.Polygon()), g))
-    for r in reversed([r for r in m.rooms if len(r.points) >= 3]):
-        outline = geometry.polygon(shape(r))
+    for r in reversed(floor_order(m)):
+        # on lit ground a walled hole (a courtyard) is outdoors, at the background's level; an abyss stays the room's
+        yards = [shape(h) for h in r.holes if m.background_lit and h.wall != "" and len(h.points) >= 3]
+        outline = geometry.polygon(shape(r), yards)
         add(r.ambient, outline.difference(covered))
         covered = covered.union(outline)
     add(m.background_ambient, shapely.box(0, 0, m.width, m.height).difference(covered))

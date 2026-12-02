@@ -118,6 +118,8 @@ function recordExternal(path, text, hash) {
   } else setDoc(path, text, hash);
 }
 
+// undo/redo wait in the edit queue too, so they never race a nudge that is still saving
+const hist = (from, to) => (queue = queue.then(() => history(from, to)).catch(e => status(String(e), true)));
 async function history(from, to) {
   const e = from[from.length - 1];
   if (!e) return;
@@ -444,8 +446,11 @@ function renderPanels() {
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
   $('#map-name').value = doc.documentElement.getAttribute('name') ?? '';
   $('#map-width').value = doc.documentElement.getAttribute('width') ?? '';
+  $('#map-width').placeholder = '20';  // the model's default
   $('#map-height').value = doc.documentElement.getAttribute('height') ?? '';
+  $('#map-height').placeholder = '15';  // the model's default
   $('#map-ppc').value = doc.documentElement.getAttribute('ppc') ?? '';
+  $('#map-ppc').placeholder = '100';  // the model's default
   for (const [a, d] of MAP_SLIDERS) {
     $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
     $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
@@ -638,7 +643,7 @@ function toggleEdgeSmooth(el, i) {
   editEdge(i, { smooth: !now === own ? null : String(!now) });
 }
 
-const AO_SIDES = { room: ['both', 'outside', 'inside'], hole: ['both', 'outside', 'inside'], line: ['both', 'left', 'right'] };
+const AO_SIDES = { room: ['both', 'outside', 'inside', 'none'], hole: ['both', 'outside', 'inside', 'none'], line: ['both', 'left', 'right', 'none'] };
 const aoSides = el => (el.tagName !== 'line' || el.getAttribute('blocks_sight') === 'true') && AO_SIDES[el.tagName];  // a line casts AO only if it blocks sight
 // "AO side" select over the `options`; `inherit` = label of the extra first option (null: none) that is reported as null.
 function aoSideSelect(box, options, value, inherit, onChange) {
@@ -1163,11 +1168,13 @@ vp.addEventListener('wheel', e => {
 }, { passive: false });
 
 // ---------- keyboard ----------
+// where an element sits, for Shift+arrow: its first point (rooms, areas, lines), a door's start, else x/y
+const anchor = x => parsePts(x.getAttribute('points') || x.getAttribute('from') || '')[0] ?? [+x.getAttribute('x') || 0, +x.getAttribute('y') || 0];
 document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, select')) return;
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
-  if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? history(S.redo, S.undo) : history(S.undo, S.redo); }
-  if (mod && k === 'y') { e.preventDefault(); return history(S.redo, S.undo); }
+  if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? hist(S.redo, S.undo) : hist(S.undo, S.redo); }
+  if (mod && k === 'y') { e.preventDefault(); return hist(S.redo, S.undo); }
   const el = S.sel && elAt(S.sel.idx);
   if (mod && k === 'd' && el) {
     e.preventDefault();
@@ -1211,18 +1218,27 @@ document.addEventListener('keydown', e => {
   if (arrows[k] && el && manipulatorsFor(el, S.info).includes('move')) {
     e.preventDefault();
     if (e.repeat && S.busy) return;  // a held key skips repeats while the last nudge is still saving: no backlog
-    const s = e.shiftKey ? S.snap || 1 : 0.05, [dx, dy] = arrows[k];  // Shift: the snap step (1 if snap is off)
-    return editSel(x => setMoved(x, manipulators.move.drag(x, { free: true }, 'body', { x: dx * s, y: dy * s }, { x: 0, y: 0 })),
-      `nudge ${S.sel.idx}`);
+    const [dx, dy] = arrows[k];
+    return editSel(x => {
+      let d = { x: dx * 0.05, y: dy * 0.05 };
+      if (e.shiftKey) {  // to the next line of the snap grid (1 if snap is off), measured at the element's first point
+        const s = S.snap || 1, [ax, ay] = anchor(x);
+        const next = (v, dir) => (dir > 0 ? Math.floor(v / s + 1e-6) + 1 : Math.ceil(v / s - 1e-6) - 1) * s;
+        d = { x: dx ? next(ax, dx) - ax : 0, y: dy ? next(ay, dy) - ay : 0 };
+      }
+      return setMoved(x, manipulators.move.drag(x, { free: true }, 'body', d, { x: 0, y: 0 }));
+    }, `nudge ${S.sel.idx}`);
   }
 });
 
 // ---------- toolbar & panels wiring ----------
 document.querySelectorAll('#tools button').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
-$('#undo').onclick = () => history(S.undo, S.redo);
-$('#redo').onclick = () => history(S.redo, S.undo);
+$('#undo').onclick = () => hist(S.undo, S.redo);
+$('#redo').onclick = () => hist(S.redo, S.undo);
 $('#snap').value = String(S.snap);
-$('#snap').onchange = e => { S.snap = +e.target.value; try { localStorage.setItem('mapmaker.snap', e.target.value); } catch {} };
+$('#snap').onchange = e => {  // blur: keys go back to the map (arrows would change the snap otherwise)
+  S.snap = +e.target.value; e.target.blur(); try { localStorage.setItem('mapmaker.snap', e.target.value); } catch {}
+};
 $('#grid-toggle').onclick = () => { S.grid = !S.grid; drawOverlay(); };
 $('#light-toggle').onclick = e => { S.light = !S.light; e.target.classList.toggle('active', S.light); refresh(); };
 $('#add-layer').onclick = () => {

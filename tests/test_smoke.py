@@ -10,6 +10,7 @@ from PIL import Image
 
 from mapmaker import assets
 from mapmaker.export import to_dd2vtt
+from mapmaker.lighting import ambient_regions
 from mapmaker.model import Line, canonical, load
 from mapmaker.render import edge_of, floor_order, mitres, render_png, render_svg, shape, smooth, wall_segments
 
@@ -501,12 +502,15 @@ def test_room_inside_another_paints_its_floor_on_top(tmp_path):
     mp = copy_example(tmp_path).with_name("nested.map.xml")
     mp.write_text(
         MERGED.replace(' blend="0.5"', "").replace(
-            "</base>", '<room id="hall" floor="cavefloor" wall="brick" points="0,0 12,0 12,8 0,8"/></base>'
+            "</base>",
+            '<room id="hall" floor="cavefloor" wall="brick" ambient="0.2" points="0,0 12,0 12,8 0,8"/></base>',
         )
     )
     m, r = load(mp)
     assert r.errors == []
     assert [x.id for x in floor_order(m)] == ["hall", "a", "b"]  # inside the later hall; the group keeps its order
+    dark = ambient_regions(m)  # the light level follows the floor on top: room a keeps the map's ambient 1
+    assert not dark[0.8].contains(shapely.Point(2, 2)) and dark[0.8].contains(shapely.Point(11, 0.5))
     text = render_svg(m, lambda p: p.name)
     assert text.index("url(#p-cavefloor)") < text.index("url(#p-tiles)") < text.index("url(#p-carpet)")
 
@@ -669,7 +673,32 @@ def test_ao_side(tmp_path):
     _, base = make(two, ao="0")
     _, px = make(two)
     assert px(7.2, 5.2) == base(7.2, 5.2) and px(6.8, 4.8) == base(6.8, 4.8)
+    _, px = make(stage.format(' ao_side="none"', ""))
+    assert px(4.2, 6) == base(4.2, 6) and px(3.8, 6) == base(3.8, 6)
     assert any("ao_side" in e for e in make(stage.format(' ao_side="sideways"', ""))[0].errors)
+
+
+def test_courtyard_on_lit_ground_gets_ao_and_outdoor_light(tmp_path):
+    mp = copy_example(tmp_path).with_name("yard.map.xml")
+
+    def make(ao, hole_wall=""):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50" ao="{ao}" ambient="0.5">'
+            '<include src="library.xml"/><base><background color="#808080" lit="true" ambient="1"/>'
+            '<room floor="carpet" wall="brick" ambient="0.2" points="1,1 11,1 11,11 1,11">'
+            f'<hole{hole_wall} points="4,4 8,4 8,8 4,8"/></room></base></map>'
+        )
+        m, r = load(mp)
+        assert r.errors == []
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return m, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    m, base = make("0")
+    assert not any(g.contains(shapely.Point(6, 6)) for g in ambient_regions(m).values())  # outdoors: ambient 1
+    _, px = make("0.8")
+    assert px(4.3, 6) < base(4.3, 6) and px(6, 6) == base(6, 6)  # shaded along the courtyard's walls only
+    m, _ = make("0", ' wall=""')  # an abyss stays dark: the room's level, no light
+    assert ambient_regions(m)[0.8].contains(shapely.Point(6, 6))
 
 
 def test_ao_side_line(tmp_path):
