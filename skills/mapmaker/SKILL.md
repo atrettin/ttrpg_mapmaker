@@ -84,7 +84,9 @@ Library definitions:
 - **Rooms**: each `<room>` polygon gets a floor fill and walls along all of its edges. Walls automatically face
   *into* the room (the top edge of a 1D image is its "front"); `flip="true"` on a room makes them face out. Overlapping
   rooms are **not** merged unless they share a group: draw an L-shape as one polygon. Two rooms sharing an edge both
-  draw that wall, and each gets its own surface on its side.
+  draw that wall, and each gets its own surface on its side. Where floors overlap, a room lying entirely inside
+  another room paints its floor on top (a dais or stage drawn inside a hall), whatever the order in the file;
+  otherwise the later room in the file lies on top.
 - **Merged rooms**: rooms with the same `merge="<group>"` (any name) get walls only on the outline of their union,
   so they read as one space with several floors: cave halls, a hall with a carpeted dais. Let them overlap. Each wall
   piece keeps its own room's wall, surface and `edges`; holes (pillars, abysses) work as usual. Later rooms lie on
@@ -139,11 +141,16 @@ Library definitions:
   curtain) cast shadows; openings let light through; an object
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
-  street, a yard: lanterns outside a building); room holes (abysses) stay dark either way. Shadows have soft edges and a weak fill light bounced off nearby walls, so they are never fully black. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
+  street, a yard: lanterns outside a building); abyss holes (`wall=""`) stay dark either way, while a walled hole on lit ground is outdoors (an inner courtyard: lit, at the background's `ambient`). Shadows have soft edges and a weak fill light bounced off nearby walls, so they are never fully black. A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
   VTT lights it from the exported lights and the map's ambient; per-room and background levels are not exported).
 - **Ambient occlusion**: `ao` on `<map>` (0 to 1, default 0 = off, try 0.4) darkens floors near walls, closed doors
   and `blocks_sight` objects, more in corners and narrow gaps. It works at any `ambient`; objects drawn on the floor
-  are not shaded.
+  are not shaded. `ao_side` on a `<room>`, `<hole>` or `<edge i>` (`both` default, `outside`, `inside`, `none`; relative to
+  the polygon, an `<edge>` overrides its element) limits the shading from those walls to one side: a raised stage in
+  a hall is `ao_side="outside"` (shades the hall floor, not its own top); `none` turns it off for those walls. On a
+  hole, `inside` only shows where something lit lies inside it (a courtyard on lit ground, an area or line).
+  On a `blocks_sight` `<line>` (or its `<edge i>`, a segment) `ao_side` is `both`, `none`, `left` or `right` of the direction
+  of travel (the same sides as `edges="0"`/`"1"`); `inside`/`outside` are errors on lines, `left`/`right` on rooms.
 - **2D tiles** align to the map origin, so a material meant as one picture (a rug) needs an area on its tile grid.
 - **Thickness** of walls and lines is **centred** on the edge/polyline: a wall with `thickness="0.3"` covers 0.15 cells
   on each side, so keep objects at least thickness/2 inside a room's edge.

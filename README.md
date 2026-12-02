@@ -23,15 +23,16 @@ Try the example: `mapmaker serve examples/cinema/main.map.xml`. Stairs in the lo
 booth, and a trap door behind the screen leads down to a lit cave grotto (`grotto.map.xml`).
 
 **GUI keys:** V select · W room · H hole (pillar/abyss in a room) · D door · A area · L line · S stamp · R rotate 90° (Shift: −90°) · F flip · C smooth (also while drawing) ·
-Cmd/Ctrl+D duplicate · arrows nudge (Alt: 0.1) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·
-G grid · Light toggles lights and shadows (maps with an `ambient` < 1, on the map, a room or the background) · 0 fit view · Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
+Cmd/Ctrl+D duplicate · arrows nudge 0.05 cell (Shift: to the next snap grid line; a burst is one undo step) · Delete · Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z undo/redo ·
+G grid · Light toggles lights and shadows (maps with an `ambient` < 1, on the map, a room or the background) · 0 fit view · snap drop-down = position step (1, 1/2, 1/4, 1/8 cell or off), Alt while drawing/dragging = off-grid. Drag empty space or use the middle mouse button to pan;
 pinch or Ctrl/Cmd+wheel to zoom.
 A selected line shows a small handle on its edge at every vertex: drag it to set the line's width there
 (it tapers; 0.05 steps, Alt = free).
 Click an edge of a selected room, hole, area or line (or its midpoint handle) to edit just that edge: straight or
 curved (C), its wall/surface/material, or Delete it (a line splits, a closed shape merges the edge's two vertices);
 Esc or "← Back" returns to the whole shape. Doors go on straight edges. Every material can be used as floor, wall,
-area, line or surface.
+area, line or surface. With nothing selected the Inspector shows the map's settings (name, size, pixels per cell for exports, background, lighting): lighting sets the map's `ambient` (1 = fully lit, no lighting; rooms and the background
+can override it) and `ao` (0 = off; `ao_side` on a room, hole or edge limits it to the outside or inside, e.g. a raised stage, or turns it off with `none`; on a `blocks_sight` line, to its left or right).
 Click a class to edit it (variants, size, flags) in the Inspector and to stamp it.
 The dropdown next to the title switches between the project's maps (floors) and creates new ones; double-click
 stairs with a `link` to go to the other floor.

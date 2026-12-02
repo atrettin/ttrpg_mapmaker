@@ -168,6 +168,21 @@ def merge_groups(m: Map) -> dict[str, list]:
     return groups
 
 
+def floor_order(m: Map) -> list:
+    """The rooms in the order their floors are painted: document order, but a room lying inside another room (not of
+    its merge group) comes after it, so a dais drawn inside a hall keeps its floor whatever the order in the file."""
+    rooms = [r for r in m.rooms if len(r.points) >= 3]
+    polys = [geometry.polygon(shape(r)) for r in rooms]
+    tree = shapely.STRtree(polys)
+    depth = {
+        id(r): sum(
+            1 for j in tree.query(p, "covered_by") if not (rooms[j] is r or (r.merge and rooms[j].merge == r.merge))
+        )
+        for r, p in zip(rooms, polys)
+    }
+    return sorted(rooms, key=lambda r: depth[id(r)])  # stable: equal depth keeps document order
+
+
 @lru_cache(maxsize=64)
 def _union_rings(floors):
     """floors: ((outline, (hole, ...)), ...) as point tuples. The union's rings, each edge tagged (floor index,
@@ -481,42 +496,41 @@ def render_svg(m: Map, href, editor: bool = False, grid: bool = False, lighting:
     # floors, then walls on top, then doors
     groups = merge_groups(m)
     floor_paths = lambda rooms, paint: "".join(f'<path d="{floor_d(x)}" {paint}/>' for x in rooms)
-    for r in m.rooms:
-        if len(r.points) >= 3:
-            holes = [ho for ho in r.holes if len(ho.points) >= 3]
-            f = fill(r.floor, plane=True) or "#c8c2b4"
-            group = groups.get(r.merge, [r]) if r.merge else [r]
-            k = group.index(r)
-            under = max((x.blend for x in group[k + 1 :]), default=0)
-            if under:  # reach a little under later rooms that blend, so their fade never shows the background
-                cid = f"under-{r.idx}"
-                out.append(
-                    f'<defs><clipPath id="{cid}">{floor_paths(group[k + 1:], EVENODD_CLIP)}'
-                    f'</clipPath></defs><path d="{floor_d(r)}" fill="none" stroke="{f}" '
-                    f'stroke-width="{_f(2 * under)}" stroke-linejoin="round" pointer-events="none" '
-                    f'clip-path="url(#{cid})"/>'
-                )
-            if r.blend:  # fade into the earlier rooms of the group only: its outer walls stay hard
-                mid, reg = f"rblend-{r.idx}", _region(shape(r), 2 * r.blend)
-                body = (
-                    f'<rect {reg} fill="#fff"/>{floor_paths(group[:k], BLACK_EVENODD)}'
-                    f'<path d="{floor_d(r)}" fill="#fff" fill-rule="evenodd"/>'
-                )
-                out.append(
-                    f'{_blur_mask(mid, reg, r.blend, body)}<defs><clipPath id="{mid}-c">'
-                    f"{floor_paths(group, EVENODD_CLIP)}</clipPath></defs>"
-                    f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}" stroke="{f}" '
-                    f'stroke-width="{_f(2 * r.blend)}" stroke-linejoin="round" pointer-events="visibleFill" '
-                    f'mask="url(#{mid})" clip-path="url(#{mid}-c)"/>'
-                )
-            else:
-                out.append(f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}"/>')
-            for ho in holes:
-                pts = shape(ho)
-                if editor:  # clickable even without a wall; objects drawn above still get their clicks first
-                    out.append(f'<polygon{di(ho.idx)} points="{_pts(pts)}" fill="#000" fill-opacity="0"/>')
-                # an abyss rim (edges without a wall): on the floor around the hole, the image's top edge facing in
-                out += _rims(m, ho, pts, fill, di(ho.idx), lambda e, ho=ho: edge_wall(ho, e) == "")
+    for r in floor_order(m):
+        holes = [ho for ho in r.holes if len(ho.points) >= 3]
+        f = fill(r.floor, plane=True) or "#c8c2b4"
+        group = groups.get(r.merge, [r]) if r.merge else [r]
+        k = group.index(r)
+        under = max((x.blend for x in group[k + 1 :]), default=0)
+        if under:  # reach a little under later rooms that blend, so their fade never shows the background
+            cid = f"under-{r.idx}"
+            out.append(
+                f'<defs><clipPath id="{cid}">{floor_paths(group[k + 1:], EVENODD_CLIP)}'
+                f'</clipPath></defs><path d="{floor_d(r)}" fill="none" stroke="{f}" '
+                f'stroke-width="{_f(2 * under)}" stroke-linejoin="round" pointer-events="none" '
+                f'clip-path="url(#{cid})"/>'
+            )
+        if r.blend:  # fade into the earlier rooms of the group only: its outer walls stay hard
+            mid, reg = f"rblend-{r.idx}", _region(shape(r), 2 * r.blend)
+            body = (
+                f'<rect {reg} fill="#fff"/>{floor_paths(group[:k], BLACK_EVENODD)}'
+                f'<path d="{floor_d(r)}" fill="#fff" fill-rule="evenodd"/>'
+            )
+            out.append(
+                f'{_blur_mask(mid, reg, r.blend, body)}<defs><clipPath id="{mid}-c">'
+                f"{floor_paths(group, EVENODD_CLIP)}</clipPath></defs>"
+                f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}" stroke="{f}" '
+                f'stroke-width="{_f(2 * r.blend)}" stroke-linejoin="round" pointer-events="visibleFill" '
+                f'mask="url(#{mid})" clip-path="url(#{mid}-c)"/>'
+            )
+        else:
+            out.append(f'<path{di(r.idx)} d="{floor_d(r)}" fill-rule="evenodd" fill="{f}"/>')
+        for ho in holes:
+            pts = shape(ho)
+            if editor:  # clickable even without a wall; objects drawn above still get their clicks first
+                out.append(f'<polygon{di(ho.idx)} points="{_pts(pts)}" fill="#000" fill-opacity="0"/>')
+            # an abyss rim (edges without a wall): on the floor around the hole, the image's top edge facing in
+            out += _rims(m, ho, pts, fill, di(ho.idx), lambda e, ho=ho: edge_wall(ho, e) == "")
     if m.ao:
         from .lighting import ao_svg  # late import: lighting imports render
 

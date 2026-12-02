@@ -27,6 +27,7 @@
     <button id="undo" title="Undo (Cmd/Ctrl+Z)">Undo</button>
     <button id="redo" title="Redo (Shift+Cmd/Ctrl+Z)">Redo</button>
     <button id="grid-toggle" title="Grid (G)">Grid</button>
+    <select id="snap" title="Snap interval for drawing, placing and dragging (Alt = free)"><option value="1">snap 1</option><option value="0.5">snap 1/2</option><option value="0.25">snap 1/4</option><option value="0.125">snap 1/8</option><option value="0">snap off</option></select>
     <button id="light-toggle" class="active" title="Lights and shadows (needs ambient &lt; 1 on the map)">Light</button>
   </div>
   <label class="group" title="Zoom (Cmd/Ctrl+wheel or pinch)">zoom
@@ -43,16 +44,6 @@
   <section>
     <h2>Layers <button id="add-layer" title="New layer">+</button></h2>
     <ul id="layers"></ul>
-  </section>
-  <section>
-    <h2>Background</h2>
-    <div class="row">
-      <input type="color" id="bg-color" title="Background colour">
-      <select id="bg-material"><option value="">no texture</option></select>
-      <label title="Ground outside the rooms (a yard, a street): lights shine on it"><input type="checkbox" id="bg-lit"> lit</label>
-      <input type="number" id="bg-ambient" min="0" max="1" step="0.05" style="width:4.5em"
-        title="Ambient light outside the rooms (0–1); empty = the map's ambient">
-    </div>
   </section>
   <section>
     <h2>Materials</h2>
@@ -93,6 +84,32 @@
   <section>
     <h2>Inspector</h2>
     <div id="inspector"><p class="hint">Nothing selected.</p></div>
+    <div id="map-props">
+      <h3>Map</h3>
+      <div class="row" id="map-name-row"><label>Name <input type="text" id="map-name"></label></div>
+      <div class="row" id="map-size">
+        <label>Width <input type="number" id="map-width" min="1" step="any" title="Map width in cells"></label>
+        <label>Height <input type="number" id="map-height" min="1" step="any" title="Map height in cells"></label>
+        <label>Px/cell <input type="number" id="map-ppc" min="1" max="1000" step="1" title="Pixels per cell in PNG and dd2vtt exports"></label>
+      </div>
+      <h3>Background</h3>
+      <div class="row">
+        <input type="color" id="bg-color" title="Background colour">
+        <select id="bg-material"><option value="">no texture</option></select>
+        <label title="Ground outside the rooms (a yard, a street): lights shine on it"><input type="checkbox" id="bg-lit"> lit</label>
+        <input type="number" id="bg-ambient" min="0" max="1" step="0.05" style="width:4.5em"
+          title="Ambient light outside the rooms (0–1); empty = the map's ambient">
+      </div>
+      <h3>Lighting</h3>
+      <div id="lighting">
+        <div class="row" title="Map-wide light level: 1 = fully lit, no lighting effect; below 1 the map darkens and lights shine. Rooms and the background can override it with their own ambient.">
+          Ambient light <input type="range" id="map-ambient" min="0" max="1" step="0.05"> <output id="map-ambient-val"></output>
+        </div>
+        <div class="row" title="Soft shadow where floors meet walls (0 = off)">
+          Ambient occlusion <input type="range" id="map-ao" min="0" max="1" step="0.05"> <output id="map-ao-val"></output>
+        </div>
+      </div>
+    </div>
     <input type="file" id="variant-files" accept="image/*" multiple hidden>
   </section>
   <section>

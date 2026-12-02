@@ -10,8 +10,9 @@ from PIL import Image
 
 from mapmaker import assets
 from mapmaker.export import to_dd2vtt
+from mapmaker.lighting import ambient_regions
 from mapmaker.model import Line, canonical, load
-from mapmaker.render import edge_of, mitres, render_png, render_svg, shape, smooth, wall_segments
+from mapmaker.render import edge_of, floor_order, mitres, render_png, render_svg, shape, smooth, wall_segments
 
 EX = Path(__file__).parent.parent / "examples" / "cinema"
 
@@ -497,6 +498,23 @@ def test_merged_rooms_wall_only_the_union(tmp_path):
     assert any("needs merge" in e for e in load(mp)[1].errors)
 
 
+def test_room_inside_another_paints_its_floor_on_top(tmp_path):
+    mp = copy_example(tmp_path).with_name("nested.map.xml")
+    mp.write_text(
+        MERGED.replace(' blend="0.5"', "").replace(
+            "</base>",
+            '<room id="hall" floor="cavefloor" wall="brick" ambient="0.2" points="0,0 12,0 12,8 0,8"/></base>',
+        )
+    )
+    m, r = load(mp)
+    assert r.errors == []
+    assert [x.id for x in floor_order(m)] == ["hall", "a", "b"]  # inside the later hall; the group keeps its order
+    dark = ambient_regions(m)  # the light level follows the floor on top: room a keeps the map's ambient 1
+    assert not dark[0.8].contains(shapely.Point(2, 2)) and dark[0.8].contains(shapely.Point(11, 0.5))
+    text = render_svg(m, lambda p: p.name)
+    assert text.index("url(#p-cavefloor)") < text.index("url(#p-tiles)") < text.index("url(#p-carpet)")
+
+
 def test_line_fade_masks_end_caps(tmp_path):
     p = copy_example(tmp_path)
     p.write_text(
@@ -623,6 +641,97 @@ def test_ambient_occlusion(tmp_path):
     assert px(on, 8, 5) == px(off, 8, 5)  # mid-room
     edit(mp, 'ao="0.8"', 'ao="2"')
     assert any("'ao'" in e for e in load(mp)[1].errors)
+
+
+def test_ao_side(tmp_path):
+    mp = copy_example(tmp_path).with_name("ao.map.xml")
+
+    def make(rooms, ao="0.8"):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50" ao="{ao}"><include src="library.xml"/><base>'
+            f'<room floor="carpet" wall="brick" points="0,0 12,0 12,12 0,12"/>{rooms}</base></map>'
+        )
+        m, r = load(mp)
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return r, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    stage = '<room floor="carpet" wall="brick" points="4,4 8,4 8,8 4,8"{}>{}</room>'
+    _, base = make(stage.format("", ""), ao="0")  # unshaded reference: the carpet texture varies
+    r, px = make(stage.format("", ""))
+    assert r.errors == [] and px(3.8, 6) < base(3.8, 6) and px(4.2, 6) < base(4.2, 6)  # both sides of the wall
+    _, px = make(stage.format(' ao_side="outside"', ""))
+    assert px(4.2, 6) == base(4.2, 6) and px(3.8, 6) < base(3.8, 6)  # none on the stage's top
+    _, px = make(stage.format(' ao_side="inside"', ""))
+    assert px(4.2, 6) < base(4.2, 6) and px(3.8, 6) == base(3.8, 6)
+    _, px = make(stage.format(' ao_side="outside"', '<edge i="0" ao_side="both"/>'))  # edge 0 runs along y=4
+    assert px(6, 4.2) < base(6, 4.2) and px(4.2, 6) == base(4.2, 6)
+    # a stage of two merged rooms: no AO on its top near the seam
+    two = (
+        '<room floor="carpet" wall="brick" merge="s" ao_side="outside" points="4,4 7,4 7,8 4,8"/>'
+        '<room floor="carpet" wall="brick" merge="s" ao_side="outside" points="6,5 9,5 9,8 6,8"/>'
+    )
+    _, base = make(two, ao="0")
+    _, px = make(two)
+    assert px(7.2, 5.2) == base(7.2, 5.2) and px(6.8, 4.8) == base(6.8, 4.8)
+    _, px = make(stage.format(' ao_side="none"', ""))
+    assert px(4.2, 6) == base(4.2, 6) and px(3.8, 6) == base(3.8, 6)
+    assert any("ao_side" in e for e in make(stage.format(' ao_side="sideways"', ""))[0].errors)
+
+
+def test_courtyard_on_lit_ground_gets_ao_and_outdoor_light(tmp_path):
+    mp = copy_example(tmp_path).with_name("yard.map.xml")
+
+    def make(ao, hole_wall=""):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50" ao="{ao}" ambient="0.5">'
+            '<include src="library.xml"/><base><background color="#808080" lit="true" ambient="1"/>'
+            '<room floor="carpet" wall="brick" ambient="0.2" points="1,1 11,1 11,11 1,11">'
+            f'<hole{hole_wall} points="4,4 8,4 8,8 4,8"/></room></base></map>'
+        )
+        m, r = load(mp)
+        assert r.errors == []
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return m, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    m, base = make("0")
+    assert not any(g.contains(shapely.Point(6, 6)) for g in ambient_regions(m).values())  # outdoors: ambient 1
+    _, px = make("0.8")
+    assert px(4.3, 6) < base(4.3, 6) and px(6, 6) == base(6, 6)  # shaded along the courtyard's walls only
+    m, _ = make("0", ' wall=""')  # an abyss stays dark: the room's level, no light
+    assert ambient_regions(m)[0.8].contains(shapely.Point(6, 6))
+
+
+def test_ao_side_line(tmp_path):
+    mp = copy_example(tmp_path).with_name("aol.map.xml")
+
+    def make(attrs, kids="", ao="0.8", pts="2,6 10,6"):
+        mp.write_text(
+            f'<map version="1" name="t" width="12" height="12" ppc="50" ao="{ao}"><include src="library.xml"/><base>'
+            f'<room floor="carpet" wall="brick" points="0,0 12,0 12,12 0,12"/></base>'
+            f'<layer id="l"><line material="curtain" width="0.1" blocks_sight="true" points="{pts}"{attrs}>{kids}</line>'
+            "</layer></map>"
+        )
+        m, r = load(mp)
+        png = Image.open(BytesIO(render_png(m))).convert("L").load()
+        return r, lambda x, y: int(png[int(x * 50), int(y * 50)])  # type: ignore
+
+    _, base = make("", ao="0")
+    up, down = (6, 5.8), (6, 6.2)  # travelling east, screen-up is the left side
+    r, px = make("")
+    assert r.errors == [] and px(*up) < base(*up) and px(*down) < base(*down)
+    _, px = make(' ao_side="left"')
+    assert px(*up) < base(*up) and px(*down) == base(*down)
+    _, px = make(' ao_side="right"')
+    assert px(*up) == base(*up) and px(*down) < base(*down)
+    assert any("ao_side" in e for e in make(' ao_side="inside"')[0].errors)
+    assert any("ao_side" in e for e in make(' ao_side="left"', '<edge i="0" ao_side="outside"/>')[0].errors)
+    # folded back 1 cell below itself: "right" shades the gap between the arms, never above the top arm
+    fold = "2,6 10,6 10,7 2,7"
+    _, base = make("", ao="0", pts=fold)
+    _, px = make(' ao_side="right"', pts=fold)
+    assert px(6, 6.5) < base(6, 6.5) and px(6, 5.8) == base(6, 5.8)
+    _, px = make(' ao_side="right"', '<edge i="0" ao_side="left"/>', pts=fold)  # segment 0's own override
+    assert px(6, 5.8) < base(6, 5.8)
 
 
 def test_drop_shadow(tmp_path):

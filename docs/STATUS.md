@@ -10,6 +10,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - **MVP** (559352a): XML model + `check`, SVG/PNG render, `.dd2vtt` export (Roll20 import tested), `asset add`
   with seamless 1D/2D, `serve` GUI with live reload, stale-write protection (409 + replay), undo/redo,
   sprite variants, agent skill.
+- Snap interval drop-down (1, 1/2, 1/4, 1/8 cell, off), remembered in localStorage.
+- Arrow keys nudge the selection by 0.05 cell, Shift+arrow to the next line of the snap grid (at its first point); a burst of nudges (under 1 s apart) is one undo step.
 - Lockable base layer: `<base locked="true">` (1a74310).
 - Gentler mouse-wheel zoom, zoom slider, click the zoom % to fit the view (58b82a8).
 - Class inspector: click a class to see and edit its variants (add, remove, reorder), size, flags, id and
@@ -39,13 +41,17 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   `objects_line_of_sight` (a stage curtain); GUI checkbox in the line inspector.
 - Lights and shadows: `ambient="0.25"` on `<map>` darkens unlit areas in the render and the GUI; every object whose
   class has a `<light>` lights a radial falloff clipped to its visibility polygon (walls, closed doors and
-  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); room holes stay dark. `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
+  `blocks_sight` objects cast shadows; openings let light through), plus a faint coloured glow. Shadow edges are blurred (one blur over all lights; shortcut: the penumbra has the same width everywhere) and a cheap one-bounce fill light (a few wall points re-lighting the shadows at 30%) keeps them from going fully dark; neither is in `.dd2vtt`. Light falls on room floors, areas and lines (a bridge over an abyss), and on the background with `<background lit="true">` (outdoor ground; GUI: "lit" checkbox); abyss holes stay dark, a walled hole on lit ground is lit at the background's ambient (a courtyard). `ambient` on a `<room>` (room inspector) or the `<background>` (Background panel) overrides the
   map's level there; the regions meet under the walls. A line catches light on its band with round joints. Labels
   are drawn on top of the darkness.
   A "Light" toolbar toggle in the GUI; the `.dd2vtt` image stays unlit and carries the ambient in `environment` instead.
+- Map inspector: with nothing selected the right-hand Inspector shows the map's name, width/height (cells),
+  background and lighting settings.
 - Ambient occlusion: `ao="0.4"` on `<map>` (0 to 1, default 0 = off) darkens room floors (and lit ground) near walls, closed doors and
   `blocks_sight` objects, more in corners and narrow gaps; baked into the PNG and `.dd2vtt` image, independent of `ambient`.
-  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded.
+  `ao_side="outside"|"inside"` on a room, hole or `<edge>` casts it on one side of that outline only (`none`: not at all) (a raised stage shades the hall, not itself; a merge group uses its union; GUI: ao_side select). A `blocks_sight` line (or its `<edge>`) takes `ao_side="left|right"` (of travel, as `edges`): its shading is clipped to strips on that side of its segments; per-edge works on smooth lines too.
+  Shortcut: it is drawn under the walls, so objects, areas and lines on top stay unshaded. GUI: the Inspector's Lighting
+  section (shown with nothing selected) has sliders for the map's `ao` and `ambient`; the default value removes the attribute.
 - Furniture drop shadows: `<class shadow="true|false">`, default `blocks_movement`: a soft offset shadow
   in map space (an SVG filter), baked into PNG and `.dd2vtt`.
 
@@ -61,6 +67,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   group's earlier rooms; outer walls stay hard. Booleans come from shapely (new dependency); `mapmaker/geometry.py`
   converts point lists to shapely and maps result edges back to the input edges. The grotto is now four merged halls
   with cavefloor, gravel, slate and moss floors.
+- Nested floors: a room lying inside another room (not of its merge group) paints its floor on top of it, whatever
+  the document order (`floor_order` in render.py). Otherwise floors follow document order.
 
 ## Deferred
 Features left out of the MVP on purpose. Items marked *reserved* are already in the schema: `check` rejects them
@@ -120,7 +128,11 @@ Simplifications that work for now; revisit if they cause trouble.
   overlap each other or cross the room's outline between vertices ([model.py](../mapmaker/model.py)).
 - Smooth curves are uniform Catmull-Rom with 8 points per edge; very uneven edge lengths can overshoot
   ([render.py](../mapmaker/render.py)).
+- A line with `ao_side` clips its AO to strips 2.5 cells wide beside each segment; where a line folds back closer than that
+  with mixed left/right segments, one side's shading can reach the other arm.
 - A hole cuts only its own room's floor: in a merge group, another room's floor still shows through it.
+- Nested floors sort by containment depth per room: if a merge group's earlier room lies inside another room and a
+  later one doesn't, the two swap where they overlap. Sort whole groups if that ever matters.
 - A door on the seam between two merged rooms (no wall there) is not detected by `check`.
 - Where a merged room's wall hands over to another room's wall at a convex union corner, both wall surfaces end
   square instead of mitred, leaving a ~2 px wedge of wall core at 80 ppc. Fix: pass one `edges` set for the whole

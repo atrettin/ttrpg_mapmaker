@@ -6,13 +6,14 @@ const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 const BASE = 40; // screen px per cell at zoom 1
 
+const MAP_SLIDERS = [['ambient', '1'], ['ao', '0']];  // <map> attributes in the Lighting section, with defaults
 const S = {
   mapPath: null, maps: [], docs: {}, info: null,  // mapPath: the open map, relative to the project folder
   tool: 'select', sel: null,            // sel = {idx, edge}: element idx in the map file; edge i of it, if picked
   selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
   floorMat: null, wallMat: null, areaMat: null, lineMat: null,
-  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true,
+  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true, snap: snapPref(),
   zoom: 1, panX: 20, panY: 20, mouse: null,
 };
 
@@ -64,9 +65,10 @@ function setDoc(path, text, hash) {
 // Edits run one at a time, so rapid clicks never race each other.
 let queue = Promise.resolve();
 // view: how to show the result; the default re-renders the map, an edit that can't change the picture passes less.
-const edit = (path, mutate, view = refresh) =>
-  (queue = queue.then(() => editNow(path, mutate, view)).catch(e => status(String(e), true)));
-async function editNow(path, mutate, view) {
+// group: edits with the same group within a second of each other merge into one undo step (a burst of nudges).
+const edit = (path, mutate, view = refresh, group = null) =>
+  (queue = queue.then(() => editNow(path, mutate, view, group)).catch(e => status(String(e), true)));
+async function editNow(path, mutate, view, group) {
   S.busy = true;
   try {
     let d = S.docs[path];
@@ -82,23 +84,26 @@ async function editNow(path, mutate, view) {
       r = await put(path, ser(doc), d.hash);
     }
     if (!r.ok) { status(r.body?.error || `save failed (${r.status})`, true); return refresh(); }
-    S.undo.push({ path, before: d.text, after: r.body.text });
+    const last = S.undo.at(-1), t = Date.now();
+    if (group && last?.group === group && last.path === path && t - last.t < 1000) Object.assign(last, { after: r.body.text, t });
+    else S.undo.push({ path, before: d.text, after: r.body.text, group, t });
     S.redo = [];
     if (res instanceof Element && path === S.mapPath) S.sel = { idx: idxOf(res), edge: keepEdge.get(res) };
     setDoc(path, r.body.text, r.body.hash);
     await view();
   } finally { S.busy = false; }
 }
-const editEl = (path, loc, fn) => edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; });
+const editEl = (path, loc, fn, group) =>
+  edit(path, doc => { const el = find(doc, loc); if (!el) return false; return fn(el, doc) ?? el; }, refresh, group);
 const keepEdge = new WeakMap();  // element -> the edge to keep picked after an edit of it
-const editSel = fn => {
+const editSel = (fn, group) => {
   if (!S.sel) return;
   const edge = S.sel.edge;
   return editEl(S.mapPath, locator(elAt(S.sel.idx)), (el, doc) => {
     const res = fn(el, doc) ?? el;
     if (res === el && edge != null) keepEdge.set(el, edge);
     return res;
-  });
+  }, group);
 };
 
 function recordExternal(path, text, hash) {
@@ -113,6 +118,8 @@ function recordExternal(path, text, hash) {
   } else setDoc(path, text, hash);
 }
 
+// undo/redo wait in the edit queue too, so they never race a nudge that is still saving
+const hist = (from, to) => (queue = queue.then(() => history(from, to)).catch(e => status(String(e), true)));
 async function history(from, to) {
   const e = from[from.length - 1];
   if (!e) return;
@@ -327,7 +334,7 @@ function objRadius(el) {
 }
 
 // What a manipulator may need besides the element: Alt held, object radius, a line material's thickness.
-const manipCtx = (el, free) => ({ free, radius: objRadius(el), thickness: S.info.materials[el.getAttribute('material')]?.thickness });
+const manipCtx = (el, free) => ({ free, step: S.snap, radius: objRadius(el), thickness: S.info.materials[el.getAttribute('material')]?.thickness });
 
 const SHAPES = ['room', 'hole', 'area', 'line'];
 const edgeCount = el => (SHAPES.includes(el?.tagName) ? parsePts(el.getAttribute('points')).length - (el.tagName === 'line' ? 1 : 0) : 0);
@@ -437,6 +444,17 @@ function renderPanels() {
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
+  $('#map-name').value = doc.documentElement.getAttribute('name') ?? '';
+  $('#map-width').value = doc.documentElement.getAttribute('width') ?? '';
+  $('#map-width').placeholder = '20';  // the model's default
+  $('#map-height').value = doc.documentElement.getAttribute('height') ?? '';
+  $('#map-height').placeholder = '15';  // the model's default
+  $('#map-ppc').value = doc.documentElement.getAttribute('ppc') ?? '';
+  $('#map-ppc').placeholder = '100';  // the model's default
+  for (const [a, d] of MAP_SLIDERS) {
+    $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
+    $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
+  }
 
   // materials
   const mats = $('#materials');
@@ -525,14 +543,16 @@ function renderInspector() {
   const box = $('#inspector');
   box.replaceChildren();
   const el = S.sel && elAt(S.sel.idx);
+  $('#map-props').hidden = !!(el || S.selClass);
   if (!el && S.selClass) return renderClass(box, S.selClass);
-  if (!el) { box.innerHTML = '<p class="hint">Nothing selected. Click an element with the Select tool, or a class.</p>'; return; }
+  if (!el) { box.innerHTML = '<p class="hint">Map settings. Select an element or a class to inspect it.</p>'; return; }
   if (S.sel.edge != null) return renderEdge(box, el, S.sel.edge);
   const h = document.createElement('h3');
   h.textContent = `<${el.tagName}>`;
   box.appendChild(h);
   const loc = locator(el);
   for (const a of el.getAttributeNames()) {
+    if (a === 'ao_side' && aoSides(el)) continue;  // has its select below
     const none = EMPTY_MEANS_NONE[a] ?? (el.tagName === 'hole' && a === 'wall' && "room's wall");  // wall="" = abyss
     if (none) {
       const l = field(box, `${a} (empty = none)`, el.getAttribute(a), v => editEl(S.mapPath, loc, e => e.setAttribute(a, v)));
@@ -543,6 +563,10 @@ function renderInspector() {
       continue;
     }
     field(box, a, el.getAttribute(a), v => editEl(S.mapPath, loc, e => setAttrs(e, { [a]: v })), a === 'desc');
+  }
+  if (aoSides(el)) {  // which side of the outline its walls cast AO on
+    const own = el.getAttribute('ao_side');
+    aoSideSelect(box, aoSides(el), own ?? 'both', null, v => editEl(S.mapPath, loc, e => setAttrs(e, { ao_side: v === 'both' ? null : v })));
   }
   if (el.tagName === 'room' && !el.hasAttribute('ambient')) {  // light level away from lights; the map's if unset
     field(box, `ambient (0–1, empty = map's ${mapDoc().documentElement.getAttribute('ambient') ?? '1'})`, '',
@@ -619,6 +643,22 @@ function toggleEdgeSmooth(el, i) {
   editEdge(i, { smooth: !now === own ? null : String(!now) });
 }
 
+const AO_SIDES = { room: ['both', 'outside', 'inside', 'none'], hole: ['both', 'outside', 'inside', 'none'], line: ['both', 'left', 'right', 'none'] };
+const aoSides = el => (el.tagName !== 'line' || el.getAttribute('blocks_sight') === 'true') && AO_SIDES[el.tagName];  // a line casts AO only if it blocks sight
+// "AO side" select over the `options`; `inherit` = label of the extra first option (null: none) that is reported as null.
+function aoSideSelect(box, options, value, inherit, onChange) {
+  const l = document.createElement('label');
+  l.innerHTML = '<span>ao_side</span>';
+  const sel = document.createElement('select');
+  if (inherit) sel.add(new Option(inherit, ''));
+  for (const v of options) sel.add(new Option(v, v));
+  sel.value = value;
+  sel.title = 'Which side it darkens (ambient occlusion): a raised stage is "outside"; left/right on a line is relative to its direction of travel';
+  sel.onchange = () => onChange(sel.value === '' ? null : sel.value);
+  l.appendChild(sel);
+  box.appendChild(l);
+}
+
 function renderEdge(box, el, i) {
   const n = parsePts(el.getAttribute('points')).length, id = el.getAttribute('id');
   sub(box, `<${el.tagName}${id ? ` id="${id}"` : ''}> · edge ${i}`);
@@ -642,6 +682,10 @@ function renderEdge(box, el, i) {
     sel.onchange = () => editEdge(i, { [a]: sel.value === '\u0000inherit' ? null : sel.value });
     l.appendChild(sel);
     box.appendChild(l);
+  }
+  if (aoSides(el)) {
+    aoSideSelect(box, aoSides(el), e?.getAttribute('ao_side') ?? '', `inherit (${el.getAttribute('ao_side') ?? 'both'})`,
+      v => editEdge(i, { ao_side: v }));
   }
   field(box, 'desc (optional)', e?.getAttribute('desc'), v => editEdge(i, { desc: v || null }), true);
   if (e) button(box, 'Reset edge', () => editSel(x => { edgeChild(x, i, false)?.remove(); }));
@@ -859,13 +903,19 @@ function toCell(e) {
   const r = $('#overlay').getBoundingClientRect(), { width: W, height: H } = S.info.map;
   return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
 }
-const snapPt = (p, free) => (free ? [p.x, p.y] : [Math.round(p.x), Math.round(p.y)]);
+// Grid snap interval in cells (0 = off), remembered in localStorage.
+function snapPref() {
+  try { const v = localStorage.getItem('mapmaker.snap'); if (['0', '1', '0.5', '0.25', '0.125'].includes(v)) return +v; } catch {}
+  return 1;
+}
+const snapTo = (v, off = 0) => (S.snap ? Math.round((v - off) / S.snap) * S.snap + off : v);
+const snapPt = (p, free) => (free ? [p.x, p.y] : [snapTo(p.x), snapTo(p.y)]);
 
 function stampPos(p) {
   const s = S.info.classes[S.stampClass]?.sprites[0] || { w: 1, h: 1 };
   const odd90 = S.stampRot % 180 !== 0;
   const [w, h] = odd90 ? [s.h, s.w] : [s.w, s.h];
-  const sn = (v, size) => (Math.round(size) % 2 ? Math.floor(v) + 0.5 : Math.round(v));
+  const sn = (v, size) => (S.snap === 1 && Math.round(size) % 2 ? Math.floor(v) + 0.5 : snapTo(v)); // odd sprites centre on a half cell only at step 1
   return { x: sn(p.x, w), y: sn(p.y, h) };
 }
 
@@ -961,7 +1011,7 @@ function placeDoor(p) {
   }
   if (!best) return status('Click closer to a straight wall to place a door (curved edges can\'t have one).', true);
   const half = Math.min(0.5, best.len / 2);
-  const c = Math.min(Math.max(Math.round(best.t - 0.5) + 0.5, half), best.len - half);
+  const c = Math.min(Math.max(snapTo(best.t, 0.5), half), best.len - half);
   const at = t => [best.a[0] + best.ux * t, best.a[1] + best.uy * t];
   addElement('door', { kind: $('#door-kind').value, from: fmtPts([at(c - half)]), to: fmtPts([at(c + half)]) }, 'base');
 }
@@ -1054,7 +1104,8 @@ vp.addEventListener('pointermove', e => {
   }
   if (d.kind === 'rect') {
     const q = snapPt(p, e.altKey);
-    if (Math.abs(q[0] - d.start[0]) >= 1 || Math.abs(q[1] - d.start[1]) >= 1) S.draw.rect = [d.start, q];
+    const min = S.snap || 0.1;  // snap off: ignore click jitter
+    if (Math.abs(q[0] - d.start[0]) >= min || Math.abs(q[1] - d.start[1]) >= min) S.draw.rect = [d.start, q];
     return drawOverlay();
   }
   if (d.kind === 'handle') {
@@ -1117,11 +1168,13 @@ vp.addEventListener('wheel', e => {
 }, { passive: false });
 
 // ---------- keyboard ----------
+// where an element sits, for Shift+arrow: its first point (rooms, areas, lines), a door's start, else x/y
+const anchor = x => parsePts(x.getAttribute('points') || x.getAttribute('from') || '')[0] ?? [+x.getAttribute('x') || 0, +x.getAttribute('y') || 0];
 document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, select')) return;
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
-  if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? history(S.redo, S.undo) : history(S.undo, S.redo); }
-  if (mod && k === 'y') { e.preventDefault(); return history(S.redo, S.undo); }
+  if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? hist(S.redo, S.undo) : hist(S.undo, S.redo); }
+  if (mod && k === 'y') { e.preventDefault(); return hist(S.redo, S.undo); }
   const el = S.sel && elAt(S.sel.idx);
   if (mod && k === 'd' && el) {
     e.preventDefault();
@@ -1129,7 +1182,7 @@ document.addEventListener('keydown', e => {
       const c = x.cloneNode(true);
       for (const e of [c, ...c.getElementsByTagName('*')]) e.removeAttribute('id');  // a room's holes too
       x.after(c);
-      setMoved(c, manipulators.move.drag(c, { free: false }, 'body', { x: 1, y: 1 }, { x: 0, y: 0 }));
+      setMoved(c, manipulators.move.drag(c, { free: false, step: 1 }, 'body', { x: 1, y: 1 }, { x: 0, y: 0 }));
       return c;
     });
   }
@@ -1164,15 +1217,28 @@ document.addEventListener('keydown', e => {
   const arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
   if (arrows[k] && el && manipulatorsFor(el, S.info).includes('move')) {
     e.preventDefault();
-    const s = e.altKey ? 0.1 : 1, [dx, dy] = arrows[k];
-    return editSel(x => setMoved(x, manipulators.move.drag(x, { free: true }, 'body', { x: dx * s, y: dy * s }, { x: 0, y: 0 })));
+    if (e.repeat && S.busy) return;  // a held key skips repeats while the last nudge is still saving: no backlog
+    const [dx, dy] = arrows[k];
+    return editSel(x => {
+      let d = { x: dx * 0.05, y: dy * 0.05 };
+      if (e.shiftKey) {  // to the next line of the snap grid (1 if snap is off), measured at the element's first point
+        const s = S.snap || 1, [ax, ay] = anchor(x);
+        const next = (v, dir) => (dir > 0 ? Math.floor(v / s + 1e-6) + 1 : Math.ceil(v / s - 1e-6) - 1) * s;
+        d = { x: dx ? next(ax, dx) - ax : 0, y: dy ? next(ay, dy) - ay : 0 };
+      }
+      return setMoved(x, manipulators.move.drag(x, { free: true }, 'body', d, { x: 0, y: 0 }));
+    }, `nudge ${S.sel.idx}`);
   }
 });
 
 // ---------- toolbar & panels wiring ----------
 document.querySelectorAll('#tools button').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
-$('#undo').onclick = () => history(S.undo, S.redo);
-$('#redo').onclick = () => history(S.redo, S.undo);
+$('#undo').onclick = () => hist(S.undo, S.redo);
+$('#redo').onclick = () => hist(S.redo, S.undo);
+$('#snap').value = String(S.snap);
+$('#snap').onchange = e => {  // blur: keys go back to the map (arrows would change the snap otherwise)
+  S.snap = +e.target.value; e.target.blur(); try { localStorage.setItem('mapmaker.snap', e.target.value); } catch {}
+};
 $('#grid-toggle').onclick = () => { S.grid = !S.grid; drawOverlay(); };
 $('#light-toggle').onclick = e => { S.light = !S.light; e.target.classList.toggle('active', S.light); refresh(); };
 $('#add-layer').onclick = () => {
@@ -1197,6 +1263,18 @@ $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
 $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 $('#bg-lit').onchange = e => bgEdit({ lit: e.target.checked ? 'true' : null });
 $('#bg-ambient').onchange = e => bgEdit({ ambient: e.target.value });
+$('#map-name').onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { name: e.target.value || null }));
+for (const a of ['width', 'height', 'ppc']) {
+  $(`#map-${a}`).onchange = e => {
+    const v = +e.target.value, max = a === 'ppc' ? 1000 : Infinity;  // a huge ppc makes the PNG export hang
+    if (!(v >= 1 && v <= max)) { renderPanels(); return status(`Must be a number from 1${a === 'ppc' ? ' to 1000' : ''}.`, true); }
+    edit(S.mapPath, doc => setAttrs(doc.documentElement, { [a]: String(a === 'ppc' ? Math.round(v) : v) }));
+  };
+}
+for (const [a, d] of MAP_SLIDERS) {  // the default value removes the attribute
+  $(`#map-${a}`).oninput = e => { $(`#map-${a}-val`).value = (+e.target.value).toFixed(2); };
+  $(`#map-${a}`).onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { [a]: +e.target.value === +d ? null : e.target.value }));
+}
 
 // import
 async function uploadAsset(file, params) {  // -> {id, file} or null (error shown)

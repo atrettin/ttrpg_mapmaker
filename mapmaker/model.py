@@ -144,6 +144,12 @@ class Edge:
     surface: str | None = None  # room/hole/area: the edge strip; line: its side strips on this segment; "" = none
     material: str | None = None  # line
     desc: str = ""
+    ao_side: str | None = None  # room/hole: see AO_SIDES
+
+
+# which side of a room/hole outline its walls cast ambient occlusion on ("none": no AO from them)
+AO_SIDES = ("both", "outside", "inside", "none")
+LINE_AO_SIDES = ("both", "left", "right", "none")  # the same for a blocks_sight line, by direction of travel
 
 
 # attributes an <edge> may carry, per parent element
@@ -172,6 +178,7 @@ class Room:
     blend: float = 0.0  # merged rooms: fade this floor into the group's earlier rooms over this many cells
     edge_props: dict[int, Edge] = field(default_factory=dict)
     ambient: float = 1.0  # light level away from lights on this floor (the map's unless set)
+    ao_side: str = "both"
 
 
 @dataclass
@@ -187,6 +194,7 @@ class Hole:
     edges: set[int] | None = None
     smooth: bool = False
     flip: bool = True  # walls face out of the hole, into the room
+    ao_side: str = "both"
     edge_props: dict[int, Edge] = field(default_factory=dict)
 
 
@@ -224,6 +232,7 @@ class Line:
     fade: bool = False  # the two end caps fade out softly instead of ending square
     edge_props: dict[int, Edge] = field(default_factory=dict)
     blocks_sight: bool = False  # the centre line casts shadows and exports as line of sight (a curtain)
+    ao_side: str = "both"  # see LINE_AO_SIDES
 
 
 @dataclass
@@ -609,6 +618,13 @@ def load(path: str | Path) -> tuple[Map, Report]:
     def surface(el):
         return need_mat(el, "surface", True) if el.get("surface") else el.get("surface")
 
+    def ao_side(el, allowed=AO_SIDES):
+        v = el.get("ao_side", "both")
+        if v not in allowed:
+            ctx.err(el, f"'ao_side' must be one of {', '.join(allowed)}, got {v!r}")
+            return "both"
+        return v
+
     def blend(el):
         v = ctx.num(el, "blend", 0.0)
         if not 0 <= v < float("inf"):  # also rejects nan
@@ -628,7 +644,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 ctx.warn(e, "unknown element, ignored")
                 continue
             claim(e)
-            extra = set(e.attrib) - {"i", "smooth", "desc", "id"} - EDGE_ATTRS[el.tag]
+            extra = set(e.attrib) - {"i", "smooth", "desc", "id", "ao_side"} - EDGE_ATTRS[el.tag]
             if extra:
                 ctx.err(e, f"attribute(s) {sorted(extra)} not allowed on an <edge> of a <{el.tag}>")
             try:
@@ -641,6 +657,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 continue
             if i in out:
                 ctx.err(e, f'duplicate <edge i="{i}">')
+            if "ao_side" in e.attrib and el.tag not in ("room", "hole", "line"):
+                ctx.err(e, f"attribute(s) ['ao_side'] not allowed on an <edge> of a <{el.tag}>")
             mats = {a: (need_mat(e, a) if e.get(a) else "") for a in EDGE_ATTRS[el.tag] if a in e.attrib}
             out[i] = Edge(
                 ctx.bool(e, "smooth") if "smooth" in e.attrib else None,
@@ -648,6 +666,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                 mats.get("surface"),
                 mats.get("material") or None,  # a line edge always has a material
                 e.get("desc", ""),
+                ao_side(e, LINE_AO_SIDES if el.tag == "line" else AO_SIDES) if "ao_side" in e.attrib else None,
             )
         return out
 
@@ -680,6 +699,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         merge=c.get("merge") or None,
                         blend=blend(c),
                         ambient=ambient(c, m.ambient),
+                        ao_side=ao_side(c),
                     )
                     if room.blend and not room.merge:
                         ctx.err(c, "'blend' on a room needs merge= (it fades into the merged rooms beneath it)")
@@ -701,6 +721,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             edges(h),
                             ctx.bool(h, "smooth"),
                             edge_props=edge_children(h),
+                            ao_side=ao_side(h),
                         )
                         # shortcut: tests the raw room polygon, not its smooth curve; upgrade if curved caves misfire
                         if (
@@ -747,6 +768,8 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         )
                     )
                 elif c.tag == "line":
+                    if "ao_side" in c.attrib and not ctx.bool(c, "blocks_sight"):
+                        ctx.warn(c, "'ao_side' has no effect without blocks_sight=\"true\"")
                     width = ctx.num(c, "width", 0.0) or None
                     if width is not None and width < 0:
                         ctx.err(c, f"'width' must be positive, got {c.get('width')!r}")
@@ -764,6 +787,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                             ctx.bool(c, "fade"),
                             edge_children(c),
                             ctx.bool(c, "blocks_sight"),
+                            ao_side(c, LINE_AO_SIDES),
                         )
                     )
                 elif c.tag == "obj":
@@ -834,6 +858,12 @@ def edge_wall(el: Room | Hole, i: int) -> str | None:
     """The wall material of edge i: its <edge wall>, else the element's (\"\" = no wall, None = a thin line)."""
     e = el.edge_props.get(i)
     return el.wall if e is None or e.wall is None else e.wall
+
+
+def edge_ao_side(el: Room | Hole | Line, i: int) -> str:
+    """Which side of its outline edge i casts ambient occlusion on: its <edge ao_side>, else the element's."""
+    e = el.edge_props.get(i)
+    return el.ao_side if e is None or e.ao_side is None else e.ao_side
 
 
 def edge_surface(m: Map, el: Room | Hole | Area, i: int) -> str | None:

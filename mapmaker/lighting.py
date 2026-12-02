@@ -11,8 +11,8 @@ import shapely
 
 from . import geometry
 from .export import _obj_outline
-from .model import Area, Line, Map, Obj
-from .render import _f, _pts, line_widths, shape, wall_segments
+from .model import Area, Line, Map, Obj, edge_ao_side
+from .render import _f, _pts, _region, edge_of, floor_order, line_widths, merge_groups, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
 GLOW_OPACITY = 0.35
@@ -92,14 +92,28 @@ def bounce_region(origin, segments, radius, poly):
     return shapely.union_all(parts).intersection(shapely.Point(origin).buffer(radius))
 
 
-def occluders(m: Map, skip=None):
-    """Light-blocking segments: walls, closed doors (openings let light through), outlines of blocks_sight objects and lines."""
-    segs = [(a, b) for _, a, b, *_ in wall_segments(m)]
+def occluders(m: Map, skip=None, one_sided=None):
+    """Light-blocking segments: walls, closed doors (openings let light through), outlines of blocks_sight objects and lines.
+    With a list as `one_sided` (for ao_svg), walls whose ao_side is not "both" are left out of the result and appended
+    to it as (element, side, a, b) instead, and "none" walls are dropped."""
+    segs = []
+    for el, a, b, *_, edge in wall_segments(m):
+        side = edge_ao_side(el, edge) if one_sided is not None else "both"
+        if one_sided is None or side == "both":
+            segs.append((a, b))
+        elif side != "none":
+            one_sided.append((el, side, a, b))
     segs += [(d.a, d.b) for d in m.doors if d.kind == "door"]
     for lay in m.layers:
         for it in lay.items:
             if isinstance(it, Line) and it.blocks_sight:
-                segs += list(itertools.pairwise(p[:2] for p in line_widths(m, it)[0]))
+                src = edge_of(it)
+                for k, (a, b) in enumerate(itertools.pairwise(p[:2] for p in line_widths(m, it)[0])):
+                    side = edge_ao_side(it, src[k]) if one_sided is not None else "both"
+                    if one_sided is None or side == "both":
+                        segs.append((a, b))
+                    elif side != "none":
+                        one_sided.append((it, side, a, b))
             elif isinstance(it, Obj) and it is not skip:
                 k = m.classes.get(it.cls)
                 if k and k.blocks_sight and (outline := _obj_outline(m, it)):
@@ -136,12 +150,12 @@ def line_outline(m: Map, ln: Line):
 
 def lit_geometry(m: Map):
     """Everything light falls on, as one union (one clip path: Chromium in VS Code mis-clips a clipPath
-    of many overlapping children): room floors, the background when it is ground (`<background lit>`; room holes
-    stay dark), and the areas and lines of visible layers (a bridge over an abyss, a path outside). Walls are
-    centred on the outline, so their inner half is lit."""
+    of many overlapping children): room floors, the background when it is ground (`<background lit>`; abyss holes
+    (`wall=""`) stay dark, a walled hole is that ground: a courtyard), and the areas and lines of visible layers (a
+    bridge over an abyss, a path outside). Walls are centred on the outline, so their inner half is lit."""
     parts = floors(m)
     if m.background_lit:
-        holes = [shape(h) for r in m.rooms for h in r.holes if len(h.points) >= 3]
+        holes = [shape(h) for r in m.rooms for h in r.holes if len(h.points) >= 3 and h.wall == ""]
         ground = shapely.box(0, 0, m.width, m.height)
         parts.append(ground.difference(shapely.union_all([geometry.polygon(h) for h in holes])) if holes else ground)
     for lay in m.layers:
@@ -155,12 +169,15 @@ def lit_geometry(m: Map):
 
 def ambient_regions(m: Map):
     """{darkness (1 - ambient): region}: each room at its own `ambient` (else the map's), holes included (a bridge
-    over an abyss matches the floor around it), the rest of the map at the background's. A later room covers an
-    earlier one. The regions only touch, so their seams sit on walls."""
+    over an abyss matches the floor around it), the rest of the map at the background's. A room covers the rooms
+    painted before it (render.floor_order: nested rooms on top, else map order). The regions only touch, so their
+    seams sit on walls."""
     regions, covered = {}, shapely.Polygon()
     add = lambda a, g: regions.__setitem__(1 - a, shapely.union(regions.get(1 - a, shapely.Polygon()), g))
-    for r in reversed([r for r in m.rooms if len(r.points) >= 3]):
-        outline = geometry.polygon(shape(r))
+    for r in reversed(floor_order(m)):
+        # on lit ground a walled hole (a courtyard) is outdoors, at the background's level; an abyss stays the room's
+        yards = [shape(h) for h in r.holes if m.background_lit and h.wall != "" and len(h.points) >= 3]
+        outline = geometry.polygon(shape(r), yards)
         add(r.ambient, outline.difference(covered))
         covered = covered.union(outline)
     add(m.background_ambient, shapely.box(0, 0, m.width, m.height).difference(covered))
@@ -171,17 +188,47 @@ def ao_svg(m: Map) -> list[str]:
     """Ambient occlusion: occluder segments as blurred black strokes, clipped to what is lit, at opacity `ao`.
     Overlapping blurs add up, so corners and narrow gaps come out darker."""
     lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
-    d = " ".join(f"M{_pts([p, q])}" for p, q in occluders(m))
-    if not lit or not d:
+    sided = []
+    both = occluders(m, one_sided=sided)
+    if not lit or not (both or sided):
         return []
     w, h = _f(m.width), _f(m.height)
+    stroke = lambda segs, f="aoblur": (
+        f'<g filter="url(#{f})" opacity="{_f(m.ao)}"><path d="{" ".join(f"M{_pts([p, q])}" for p, q in segs)}" '
+        f'fill="none" stroke="#000" stroke-width="{_f(AO_WIDTH)}" stroke-linecap="round"/></g>'
+    )
+    defs, body = "", stroke(both) if both else ""
+    # one-sided walls: one group per (room or merge group or hole, side), clipped to that side of its outline
+    groups, merged = {}, merge_groups(m)
+    for el, side, a, b in sided:
+        key = getattr(el, "merge", None) or id(el)
+        groups.setdefault((key, side), (el, side, []))[2].append((a, b))
+    pad = 3 * AO_SPREAD + AO_WIDTH
+    for n, ((key, _), (el, side, segs)) in enumerate(groups.items()):
+        if isinstance(el, Line):  # left of travel is -y in the line's frame (render's side 0): a negative offset
+            # a strip per segment on its side, minus their strips on the other side: one buffer of a folded line
+            # flips sides, and a strip alone reaches past a nearby arm of the same line
+            d = (-1 if side == "left" else 1) * (pad + 1)
+            strips = lambda d, segs=segs: shapely.union_all(
+                [shapely.LineString(s).buffer(d, single_sided=True) for s in segs]
+            )
+            region = strips(d).difference(strips(-d))
+        else:
+            members = merged[key] if isinstance(key, str) else [el]
+            poly = shapely.union_all([geometry.polygon(shape(r)) for r in members])
+            region = poly if side == "inside" else shapely.box(0, 0, m.width, m.height).difference(poly)
+        path = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(region))
+        # its own filter region: a full-map blur per group made many platforms very slow
+        defs += f'<clipPath id="aoside{n}"><path d="{path}" clip-rule="evenodd"/></clipPath>'
+        defs += f'<filter id="aoblur{n}" filterUnits="userSpaceOnUse" {_region([p for s in segs for p in s], pad)}>'
+        defs += f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter>'
+        body += f'<g clip-path="url(#aoside{n})">{stroke(segs, f"aoblur{n}")}</g>'
     return [
         (
-            f'<defs><clipPath id="aoclip"><path d="{lit}" clip-rule="evenodd"/></clipPath>'
+            f'<defs><clipPath id="aoclip"><path d="{lit}" clip-rule="evenodd"/></clipPath>{defs}'
             f'<filter id="aoblur" filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
             f'<feGaussianBlur stdDeviation="{_f(AO_SPREAD)}"/></filter></defs>'
-            f'<g id="ao" clip-path="url(#aoclip)" pointer-events="none"><g filter="url(#aoblur)" opacity="{_f(m.ao)}">'
-            f'<path d="{d}" fill="none" stroke="#000" stroke-width="{_f(AO_WIDTH)}" stroke-linecap="round"/></g></g>'
+            f'<g id="ao" clip-path="url(#aoclip)" pointer-events="none">{body}</g>'
         )
     ]
 
