@@ -1238,3 +1238,38 @@ def test_sprite_over_its_own_light(tmp_path):
     assert r.errors == [] and "".join(lighting_svg(m)).count('<mask id="lo') == len(lamps) - 1
     edit(mp, 'light_over="true"', 'light_over="maybe"')
     assert any("'light_over' must be true or false" in e for e in load(mp)[1].errors)
+
+
+def test_courtyard_tint_follows_its_ambient(tmp_path):
+    from mapmaker.lighting import ambient_regions, tint_regions
+
+    mp = copy_example(tmp_path).with_name("yard.map.xml")
+    inside = shapely.Point(6, 6)
+    for hole, outdoors in (("", True), (' ambient="0.5"', False)):  # a hole with its own level stays the room's
+        mp.write_text(
+            '<map version="1" name="t" width="12" height="12" ambient="0.5" ambient_color="#ff8020">'
+            '<include src="library.xml"/><base><background lit="true" ambient="1" ambient_color="#4060ff"/>'
+            '<room floor="carpet" wall="brick" ambient="0.2" points="1,1 11,1 11,11 1,11">'
+            f'<hole wall="brick"{hole} points="4,4 8,4 8,8 4,8"/></room></base></map>'
+        )
+        m, r = load(mp)
+        assert r.errors == []
+        dark = next(d for d, g in ambient_regions(m).items() if g.contains(inside)) if not outdoors else None
+        tint = next(c for c, g in tint_regions(m).items() if g.contains(inside))
+        assert tint == ("#4060ff" if outdoors else "#ff8020") and dark in (None, 0.5)
+
+
+def test_flipped_beam_is_mirrored(tmp_path):
+    from mapmaker.lighting import beam_factor, light_geometry
+
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    edit(lib, '<light radius="4" color="#ffcc88"', '<light radius="4" color="#ffcc88" shade="beam" azimuth="0"')
+    mid = '<obj class="lamp" x="1.8" y="17.8"'
+    # along the sprite's own x, turned by rot 90: down; flipped (mirrored in its own x first): up
+    for flip, ahead in (("", (0, 3)), (' flip="true"', (0, -3))):
+        mp.write_text(mp.read_text().replace(mid, mid + ' rot="90"' + flip, 1))
+        o, lt, origin, _, _ = next(g for g in light_geometry(load(mp)[0]) if (g[0].x, g[0].y) == (1.8, 17.8))
+        pts = [(origin[0] + dx, origin[1] + dy) for dx, dy in (ahead, (0, -ahead[1]))]
+        assert list(beam_factor(lt, o.rot, origin, pts)) == [1, 0]
+        mp.write_text(mp.read_text().replace(mid + ' rot="90"' + flip, mid))

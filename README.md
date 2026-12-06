@@ -106,7 +106,7 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
 - **Light sources:** a class's Light section makes it a light (a `<light>` child) with a radius, colour, intensity
   (0–2, exported as the `.dd2vtt` light intensity), size (diameter in cells, 0–2: wider penumbras) and shade: `circle`
   (an even disc with a sharp edge, a street lamp) or `beam` (a cone, a headlight: direction, angle, fade, starting
-  width; it turns with the object). `over="false"` draws the sprite over its own light, so a car is not lit by its
+  width; it turns and flips with the object). `over="false"` draws the sprite over its own light, so a car is not lit by its
   own headlights (its bounce off the walls still reaches it). An object can override these per instance (`light="false"`, `light_radius`,
   `light_color`, `light_intensity`, `light_size`, `light_shade`, `light_azimuth`, `light_angle`, `light_fade`,
   `light_width`, `light_over`).

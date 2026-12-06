@@ -283,6 +283,12 @@ def lit_geometry(m: Map):
     return shapely.union_all(parts, grid_size=geometry.GRID)
 
 
+def courtyards(m: Map, r):
+    """A room's holes that are outdoors: walled, on lit ground, with no `ambient` of their own (an abyss, or a hole
+    with its own level, stays the room's)."""
+    return [shape(h) for h in r.holes if m.background_lit and h.wall != "" and h.ambient is None and len(h.points) >= 3]
+
+
 def ambient_regions(m: Map):
     """{darkness (1 - ambient): region}: each room at its own `ambient` (else the map's), holes included (a bridge
     over an abyss matches the floor around it), the rest of the map at the background's. A room covers the rooms
@@ -294,10 +300,7 @@ def ambient_regions(m: Map):
         # on lit ground a walled hole (a courtyard) is outdoors, at the background's level; an abyss stays the room's
         # a hole with its own `ambient` has that level, and so does what lies over it
         own = [(h, geometry.polygon(shape(h))) for h in r.holes if h.ambient is not None and len(h.points) >= 3]
-        yards = [
-            shape(h) for h in r.holes if m.background_lit and h.wall != "" and h.ambient is None and len(h.points) >= 3
-        ]
-        outline = geometry.polygon(shape(r), yards)
+        outline = geometry.polygon(shape(r), courtyards(m, r))
         add(r.ambient, outline.difference(shapely.union_all([covered, *(g for _, g in own)])))
         for h, g in own:
             add(h.ambient, g.difference(covered))
@@ -316,12 +319,11 @@ def ambient_regions(m: Map):
 
 def tint_regions(m: Map):
     """{ambient colour: region} for the colours that are not white: each room at its own (else the map's), the
-    rest of the map, and walled holes on lit ground (courtyards), at the background's. Covering as ambient_regions."""
+    rest of the map, and courtyards, at the background's. Covering as ambient_regions."""
     regions, covered = {}, shapely.Polygon()
     add = lambda c, g: regions.__setitem__(c, shapely.union(regions.get(c, shapely.Polygon()), g))
     for r in reversed(floor_order(m)):
-        yards = [shape(h) for h in r.holes if m.background_lit and h.wall != "" and len(h.points) >= 3]
-        outline = geometry.polygon(shape(r), yards)
+        outline = geometry.polygon(shape(r), courtyards(m, r))
         add(r.ambient_color, outline.difference(covered))
         covered = covered.union(outline)
     add(m.background_ambient_color, shapely.box(0, 0, m.width, m.height).difference(covered))
@@ -426,6 +428,8 @@ def light_geometry(m: Map):
         k = m.classes.get(o.cls)
         segs = occluders(m, skip=o) if k and k.blocks_sight else every
         origin = light_origin(m, (o.x, o.y), segs)
+        if o.flip:  # the sprite is mirrored in its own x before it turns, so the beam is too
+            lt = lt._replace(azimuth=180 - lt.azimuth)
         yield o, lt, origin, segs, visibility(origin, segs, lt.radius)
 
 
@@ -498,6 +502,7 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
     )
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
+    silhouettes = False
     drawn = {id(it) for lay in m.layers if lay.visible for it in lay.items}  # objects whose sprite is drawn
     for i, (o, lt, origin, segs, poly) in enumerate(light_geometry(m)):
         radius, color, power, stops, beam = (
@@ -511,6 +516,8 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
         bounce = bounce_region(origin, segs, radius, poly, points, m.bounce_reach, stops, beam) if m.bounce else []
         samples = light_samples(origin, segs, lt.size, nsamples)
         levels = lit_levels([poly if q == origin else visibility(q, segs, radius) for q in samples])
+        # the unions pile up near-duplicate vertices (most of the SVG's bytes): 1/100 cell is far below a pixel
+        levels = [g.simplify(0.01) for g in levels]
         # shortcut: the falloff stays centred on the light, only shadows come from samples
         lit_mask = _level_paths([geometry.rings(g) for g in levels if not g.is_empty])
         mask = lambda mid, body: (
@@ -539,6 +546,7 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
                 )
             )
             cut, glow = (f'<g mask="url(#lo{i})">{s}</g>' for s in (cut, glow))
+            silhouettes = True
         cuts.append(cut)
         glows.append(glow)
         reach = radius * m.bounce_reach
@@ -556,7 +564,7 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
             '<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
         )
     region = f'filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"'
-    if "lblack" in "".join(defs):  # a sprite's silhouette: black where it is opaque
+    if silhouettes:  # a sprite's silhouette: black where it is opaque
         defs.append(
             f'<filter id="lblack" {region}><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/></filter>'
         )
