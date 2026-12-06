@@ -347,16 +347,49 @@ def test_visibility_shadow_behind_wall():
 
 
 def test_bounce_fills_shadow_but_not_other_rooms():
-    from shapely import Point, Polygon
+    from shapely import Point, Polygon, union_all
 
     from mapmaker.lighting import bounce_region, visibility
 
     rect = lambda x: [((x, 0), (x + 10, 0)), ((x + 10, 0), (x + 10, 10)), ((x + 10, 10), (x, 10)), ((x, 10), (x, 0))]
     segs = rect(0) + rect(12) + [((5, 3), (5, 7))]  # a room with a pillar, and a walled room beside it
     poly = visibility((2, 5), segs, 20)
-    fill = bounce_region((2, 5), segs, 20, poly)
+    fill = union_all([seen for _p, seen, _w in bounce_region((2, 5), segs, 20, poly)])
     assert not Polygon(poly).contains(Point(8, 5)) and fill.contains(Point(8, 5))  # behind the pillar: bounce only
     assert not Polygon(poly).contains(Point(17, 5)) and not fill.contains(Point(17, 5))  # next room: neither
+
+
+def test_bounce_glows_from_its_wall_points_weighted_by_the_light_they_get():
+    from shapely import Point
+
+    from mapmaker.lighting import bounce_region, falloff, light_geometry, lighting_svg, visibility
+
+    rect = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
+    segs = rect + [((5, 3), (5, 7))]  # a pillar
+    o, radius = (2, 5), 10
+    parts = bounce_region(o, segs, radius, visibility(o, segs, radius))
+    assert parts
+    for p, seen, w in parts:
+        assert math.isclose(w, falloff(math.hypot(p[0] - o[0], p[1] - o[1]) / radius))  # the light arriving at its wall
+        assert seen.distance(Point(p)) < 1e-6  # each glow's area is what its own point sees
+    far = max(parts, key=lambda t: math.hypot(t[0][0] - o[0], t[0][1] - o[1]))
+    near = min(parts, key=lambda t: math.hypot(t[0][0] - o[0], t[0][1] - o[1]))
+    assert far[2] < near[2]  # a far wall bounces less
+    behind = Point(8, 5)  # in the pillar's shadow: lit only by the points that see it, not the pillar's own face
+    assert all(not seen.contains(behind) for p, seen, _w in parts if abs(p[0] - 5) < 0.1 and 3 <= p[1] <= 7)
+    assert any(seen.contains(behind) for _p, seen, _w in parts)
+    assert falloff(0) == 1 and falloff(0.5) == 0.7 and falloff(1) == 0  # the primary gradient's stops
+
+    m, _ = load(EX / "main.map.xml")
+    m.ambient, m.bounce, m.bounce_reach = 0.25, 0.5, 0.4
+    svg = "".join(lighting_svg(m))
+    glow = r'<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)" fill="url\(#lgb\)" fill-opacity="([\d.]+)"'
+    glows = [tuple(map(float, g)) for g in re.findall(glow, svg)]
+    assert glows and svg.count('radialGradient id="lgb"') == 1  # one gradient, fitted to each glow
+    _o, radius, *_ = next(light_geometry(m))
+    assert math.isclose(glows[0][2], radius * 0.4, abs_tol=1e-3)  # each glow reaches bounce_reach of the light's radius
+    assert all(0 < op <= 0.5 for *_g, op in glows)  # bounce x the light arriving, never more than bounce
+    assert len({(x, y) for x, y, *_ in glows}) == len(glows)  # centred on distinct wall points, not the light
 
 
 def test_bounce_points_spread_along_walls_not_angles():
@@ -380,16 +413,16 @@ def test_lighting_knobs(tmp_path):
     mp = copy_example(tmp_path)
     m, r = load(mp)
     assert r.errors == [] and (m.shadow_soft, m.bounce_points) == (0.05, 16)  # defaults
-    knobs = 'shadow_soft="0.1" bounce="0.5" bounce_points="3" bounce_reach="0.4" bounce_soft="3"'
+    knobs = 'shadow_soft="0.1" bounce="0.5" bounce_points="3" bounce_reach="0.4"'
     edit(mp, "<map ", f"<map {knobs} ")
     m, r = load(mp)
     assert r.errors == [] and (m.bounce, m.bounce_points, m.bounce_reach) == (0.5, 3, 0.4)
     svg = "".join(lighting_svg(m))
-    assert 'stdDeviation="0.1"' in svg and 'stdDeviation="0.3"' in svg  # direct blur, bounce blur = 3x
-    assert 'clipPath id="lb0"' in svg
+    assert 'stdDeviation="0.1"' in svg and "lsoftb" not in svg  # one blur, the bounce shares it
+    assert 'clipPath id="lb0_0"' in svg
     edit(mp, 'bounce="0.5"', 'bounce="0"')
     m, _ = load(mp)
-    assert 'clipPath id="lb0"' not in "".join(lighting_svg(m))  # no bounce: no fill clip
+    assert 'clipPath id="lb0_0"' not in "".join(lighting_svg(m))  # no bounce: no fill clip
     edit(mp, 'shadow_soft="0.1"', 'shadow_soft="0.5"')
     edit(mp, 'bounce_points="3"', 'bounce_points="33"')
     _, r = load(mp)
@@ -426,7 +459,7 @@ def test_lighting_only_when_ambient_below_one(tmp_path):
     svg = render_svg(m, str)
     assert svg.index('id="lighting"') < svg.index(">Lobby</text>")  # labels stay readable on top
     assert 'id="lighting"' in svg and 'id="lighting"' not in render_svg(m, str, lighting=False)
-    assert 'clipPath id="lb0"' in svg and 'filter="url(#lsoft)"' in svg  # soft shadows, bounce
+    assert 'clipPath id="lb0_0"' in svg and 'filter="url(#lsoft)"' in svg  # soft shadows, bounce
     d = to_dd2vtt(m)
     assert d["environment"]["ambient_light"] == "ff404040"
     assert d["image"] == to_dd2vtt(load(EX / "main.map.xml")[0])["image"]  # unlit

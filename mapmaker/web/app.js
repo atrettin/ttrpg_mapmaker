@@ -6,7 +6,7 @@ const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 const BASE = 40; // screen px per cell at zoom 1
 
-const MAP_SLIDERS = [['ambient', '1'], ['ao', '0'], ['shadow_soft', '0.05'], ['bounce', '0.3'], ['bounce_points', '16'], ['bounce_reach', '0.6'], ['bounce_soft', '2']];  // <map> attributes in the Lighting section, with defaults
+const MAP_SLIDERS = [['ambient', '1'], ['ao', '0'], ['shadow_soft', '0.05'], ['bounce', '0.3'], ['bounce_points', '16'], ['bounce_reach', '0.6']];  // <map> attributes in the Lighting section, with defaults
 const S = {
   mapPath: null, maps: [], docs: {}, info: null,  // mapPath: the open map, relative to the project folder
   tool: 'select', sel: null,            // sel = {idx, edge}: element idx in the map file; edge i of it, if picked

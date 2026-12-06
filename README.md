@@ -94,7 +94,7 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
   hole or edge limits it to the outside or inside (e.g. a raised stage), or turns it off with `none`. On a
   `blocks_sight` line it takes `left` or `right`.
 - Shadow softness and the bounce fill light (walls re-lighting the shadows) are tuned on the map: `shadow_soft`,
-  `bounce`, `bounce_points`, `bounce_reach`, `bounce_soft` (sliders in the map's Lighting section).
+  `bounce`, `bounce_points`, `bounce_reach` (sliders in the map's Lighting section).
 - **Debug → Show light rays** (top bar, GUI only, not saved) draws each light's radius (yellow), its rays (orange),
   the bounce points (magenta dots) with their rays (cyan) and reach (dashed magenta).
 - **Light sources:** a class's Light section makes it a light (a `<light>` child) with a radius, colour and intensity

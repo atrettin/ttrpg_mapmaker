@@ -303,7 +303,6 @@ class Map:
     bounce: float = 0.3  # one-bounce fill light strength inside shadows, relative to the direct light
     bounce_points: int = 16  # wall points that act as secondary lights
     bounce_reach: float = 0.6  # their reach, as a fraction of the light's radius
-    bounce_soft: float = 2.0  # the fill light's edge blur, in multiples of shadow_soft
     background_ambient: float = 1.0  # light level outside the rooms (the map's unless set)
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
@@ -627,7 +626,6 @@ def load(path: str | Path) -> tuple[Map, Report]:
         ("bounce", 0, 1),
         ("bounce_points", 0, 32),
         ("bounce_reach", 0, 1),
-        ("bounce_soft", 1, 5),
     ]:
         v = ctx.num(root, a, getattr(m, a))
         if lo <= v <= hi:
