@@ -794,3 +794,31 @@ def render_png(m: Map, grid: bool = False, lighting: bool = True, shadows: bool 
             svg_string=render_svg(m, href, grid=grid, lighting=lighting, shadows=shadows, export=True)
         )
     )
+
+
+# A style's thumbnail: one shape on a 2.5-cell map. A room shows a corner, large enough for its wall and surface.
+PREVIEW = {
+    "room": [("room", {"points": "0.7,0.7 4,0.7 4,4 0.7,4"})],
+    "hole": [("room", {"points": "-1,-1 4,-1 4,4 -1,4"}), ("hole", {"points": "0.7,0.7 1.8,0.7 1.8,1.8 0.7,1.8"})],
+    "area": [("area", {"points": "0.5,0.5 2,0.5 2,2 0.5,2"})],
+    "line": [("line", {"points": "0,1.25 2.5,1.25"})],
+}
+
+
+def style_preview(map_path: Path, kind: str, attrs: dict[str, str]) -> bytes:
+    """PNG thumbnail of a style (STYLE_ATTRS), with the materials the map at `map_path` sees."""
+    import xml.etree.ElementTree as ET
+
+    from .model import VERSION, load
+
+    src = ET.fromstring(map_path.read_bytes())
+    root = ET.Element("map", version=VERSION, width="2.5", height="2.5", ppc="40")
+    root.extend(c for c in src if c.tag in ("include", "materials"))
+    parent = base = ET.SubElement(root, "base")
+    ET.SubElement(base, "background", color="#3a3a3e")
+    if kind in ("area", "line"):
+        parent = ET.SubElement(root, "layer", id="preview")
+    for tag, geo in PREVIEW[kind]:
+        parent = ET.SubElement(parent, tag, geo | (attrs if tag == kind else {}))
+    m, _ = load(map_path, ET.tostring(root, encoding="unicode"))
+    return render_png(m)

@@ -153,6 +153,28 @@ class Material:
     surface: str | None = None  # default surface when this 1d material is used as a wall
 
 
+# What a <style> may set, per kind of shape: only materials ('' = none, where the shape allows it).
+STYLE_ATTRS = {
+    "room": ("floor", "wall", "surface"),
+    "hole": ("wall", "surface"),
+    "area": ("material", "surface"),
+    "line": ("material", "surface"),
+}
+
+
+@dataclass
+class Style:
+    """A preset for new and restyled shapes: applying it sets these materials and removes the kind's others."""
+
+    kind: str  # a STYLE_ATTRS key
+    attrs: dict[str, str]
+    id: str
+    desc: str
+    file: Path
+    where: str  # file:line, for messages
+    n: int  # its position among the file's <styles>/<style> elements (the GUI edits it by that)
+
+
 @dataclass
 class Sprite:
     x: float
@@ -343,6 +365,7 @@ class Map:
     background_ambient_color: str = "#ffffff"  # ... and outside the rooms (moonlight: blue); not the rooms' default
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
+    styles: list[Style] = field(default_factory=list)  # in file order: the library's, then the map's
     rooms: list[Room] = field(default_factory=list)
     doors: list[Door] = field(default_factory=list)
     layers: list[Layer] = field(default_factory=list)
@@ -506,6 +529,7 @@ def _element_index(root):
 
 def _parse_defs(root, ctx: _Ctx, m: Map):
     seen = set()
+    nstyle = -1
     for sec in root:
         if sec.tag == "materials":
             for el in sec:
@@ -535,6 +559,44 @@ def _parse_defs(root, ctx: _Ctx, m: Map):
                     el.get("desc", ""),
                     ctx.path,
                     el.get("surface") or None,
+                )
+        elif sec.tag == "styles":
+            for el in sec:
+                if not isinstance(el.tag, str):
+                    continue
+                if el.tag != "style":
+                    ctx.warn(el, "unknown element, ignored")
+                    continue
+                nstyle += 1
+                kind = el.get("kind")
+                if kind not in STYLE_ATTRS:
+                    ctx.err(el, f"'kind' must be one of {', '.join(STYLE_ATTRS)}, got {kind!r}")
+                    continue
+                attrs = {a: v for a, v in el.attrib.items() if a not in ("kind", "id", "desc")}
+                bad = sorted(set(attrs) - set(STYLE_ATTRS[kind]))
+                if bad:
+                    ctx.err(
+                        el,
+                        f"attribute(s) {bad} not allowed on a {kind} style (it sets only {', '.join(STYLE_ATTRS[kind])})",
+                    )
+                if kind in ("area", "line") and not attrs.get("material"):
+                    ctx.err(el, f"a {kind} style needs a material")
+                if attrs.get("floor") == "" or (kind == "room" and attrs.get("wall") == ""):
+                    ctx.err(el, "floor and a room's wall can't be empty: leave the attribute out instead")
+                sid = el.get("id", "")
+                if sid and ("s", sid) in seen:
+                    ctx.err(el, f"duplicate style id '{sid}'")
+                seen.add(("s", sid))
+                m.styles.append(
+                    Style(
+                        kind,
+                        {a: v for a, v in attrs.items() if a not in bad},
+                        sid,
+                        el.get("desc", ""),
+                        ctx.path,
+                        ctx.where(el),
+                        nstyle,
+                    )
                 )
         elif sec.tag == "classes":
             for el in sec:
@@ -638,12 +700,13 @@ def _resolve_classes(m: Map, r: Report):
         k.manipulators = [mp for base in reversed(chain) for mp in BASES[base]["manipulators"]]
 
 
-def load(path: str | Path) -> tuple[Map, Report]:
+def load(path: str | Path, text: str | None = None) -> tuple[Map, Report]:
+    """Load the map at `path`; `text` instead of its contents (a preview map that lives at no path)."""
     path = Path(path).resolve()
     r = Report()
     m = Map(path)
     try:
-        root, lines = parse_xml(path.read_bytes())
+        root, lines = parse_xml(path.read_bytes() if text is None else text)
     except (OSError, ValueError) as e:
         r.errors.append(f"{path.name}: {e}")
         return m, r
@@ -716,6 +779,10 @@ def load(path: str | Path) -> tuple[Map, Report]:
         sm = m.materials.get(mt.surface) if mt.surface else None
         if mt.surface and not sm:
             r.errors.append(f"material '{mt.id}': unknown surface material '{mt.surface}'")
+    for st in m.styles:  # a stale style (its material renamed or deleted) still works for the rest: warn only
+        for a, v in st.attrs.items():
+            if v and v not in m.materials:
+                r.warnings.append(f"{st.where}: unknown material '{v}' in {a}")
 
     ids = {}
     link_ids = {}  # target map path -> set of its element ids (None if unreadable)
@@ -837,7 +904,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
 
     door_els = []
     for el in root:
-        if not isinstance(el.tag, str) or el.tag in ("include", "materials", "classes"):
+        if not isinstance(el.tag, str) or el.tag in ("include", "materials", "classes", "styles"):
             continue
         if el.tag == "base":
             for c in el:
@@ -1093,6 +1160,11 @@ def classes_json(m: Map, url) -> dict:
             }
             for k in m.classes.values()
         },
+        "styles": [
+            {"kind": st.kind, "attrs": st.attrs, "id": st.id, "desc": st.desc, "file": rel(st.file), "n": st.n}
+            for st in m.styles
+        ],
+        "library": rel(m.includes[0] if m.includes else m.path),  # where the GUI writes new styles
         "materials": {
             mt.id: {
                 "file": rel(mt.file),

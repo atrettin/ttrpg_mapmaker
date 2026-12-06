@@ -1273,3 +1273,37 @@ def test_flipped_beam_is_mirrored(tmp_path):
         pts = [(origin[0] + dx, origin[1] + dy) for dx, dy in (ahead, (0, -ahead[1]))]
         assert list(beam_factor(lt, o.rot, origin, pts)) == [1, 0]
         mp.write_text(mp.read_text().replace(mid + ' rot="90"' + flip, mid))
+
+
+def test_styles(tmp_path):
+    from mapmaker.model import classes_json
+    from mapmaker.render import style_preview
+
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    styles = (
+        '<styles><style id="hall" kind="room" floor="tiles" wall="brick" surface="plaster"/>'
+        '<style kind="hole" wall="" surface="cliff"/><style kind="line" material="dirtpath"/></styles>'
+    )
+    edit(lib, "<classes>", styles + "<classes>")
+    m, r = load(mp)
+    assert r.errors == [] and [(s.kind, s.n) for s in m.styles] == [("room", 0), ("hole", 1), ("line", 2)]
+    assert m.styles[1].attrs == {"wall": "", "surface": "cliff"}
+    info = classes_json(m, str)
+    assert info["styles"][0]["attrs"]["floor"] == "tiles" and info["library"] == "library.xml"
+    for st in m.styles:  # a thumbnail draws something besides the grey background
+        im = Image.open(BytesIO(style_preview(mp, st.kind, st.attrs))).convert("RGB")
+        assert len(im.getcolors(1 << 20) or []) > 10, st.kind
+    # a renamed material only warns; a wrong attribute, a missing line material or a bad kind are errors
+    edit(lib, 'floor="tiles" wall', 'floor="gone" wall')
+    _, r = load(mp)
+    assert r.errors == [] and any("unknown material 'gone' in floor" in w for w in r.warnings)
+    for bad, msg in (
+        ('<style kind="area" material="water" floor="x"/>', "not allowed"),
+        ('<style kind="line"/>', "needs a material"),
+        ('<style kind="door"/>', "'kind' must be"),
+    ):
+        edit(lib, "<styles>", "<styles>" + bad)
+        _, r = load(mp)
+        assert any(msg in e for e in r.errors), bad
+        edit(lib, "<styles>" + bad, "<styles>")

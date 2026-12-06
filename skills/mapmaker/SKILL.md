@@ -28,7 +28,7 @@ file; it reloads automatically when you write, so make focused edits, not whole-
 ## File layout
 ```
 project/
-  library.xml       <library><materials>…</materials><classes>…</classes></library>  (shared by all maps)
+  library.xml       <library><materials>…</materials><styles>…</styles><classes>…</classes></library>  (shared by all maps)
   main.map.xml      a map; more *.map.xml for more maps/floors (all directly in the project folder)
   assets/           images
 ```
@@ -37,7 +37,7 @@ project/
 ```xml
 <map version="1" name="Cinema" width="32" height="18" ppc="70" ambient="1">  <!-- size in cells; ppc = export px per cell (default 70, as Roll20); ambient: see Lights -->
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
-  <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
+  <materials> … </materials>   <styles> … </styles>   <classes> … </classes>   <!-- optional map-local definitions -->
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
     <background color="#1b1b1b"/>                                    <!-- or material="<material>"; lit, ambient, ambient_color: see Lights -->
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
@@ -70,6 +70,16 @@ Library definitions:
 <!-- Any material may be used anywhere. `tile` says how its image was made: 2d tiles both ways (floors, areas),
      1d is a strip (walls, lines, surfaces). Used as a strip, a 2d image is squeezed to `thickness` (default 0.25)
      and `size` long; used on a floor, a 1d image tiles at its own aspect. Pick by the look you want. -->
+<styles>                                              <!-- presets of materials, in the order the GUI shows them -->
+  <style id="hall" kind="room" floor="tiles" wall="brick" surface="plaster" desc="..."/>
+  <style kind="hole" wall="" surface="cliff"/>        <!-- an abyss -->
+  <style kind="line" material="dirtpath"/>
+</styles>
+<!-- A style sets only materials: kind="room" floor/wall/surface, "hole" wall/surface, "area" material/surface,
+     "line" material/surface (area and line styles need a material). Applying one sets these on the shape and
+     removes the kind's others; per-edge overrides stay. Shapes store plain materials, never a style reference, so
+     changing a style changes no existing shape. The first style of a kind is what the GUI's tool draws by default.
+     To build "a room in the hall style", copy its attributes. -->
 <class id="chair" blocks_movement="true" blocks_sight="false" shadow="true" desc="What it is; which way its front faces at rot=0.">
   <sprite w="1" h="1">                                <!-- size in cells; centred on the anchor unless x/y given -->
     <variant src="assets/chair_a.png"/>               <!-- several variants: each instance picks one stably -->

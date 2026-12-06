@@ -78,8 +78,14 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
 - Materials are chosen in the Inspector: each material field has a Pick button that opens a picker with a search,
   an All / 2D / 1D filter and the map's own materials first. Every material can be used as floor, wall, area, line
   or surface.
-- The Room, Area and Line tools draw with the material you picked last for that kind of shape (else the one the last
-  such shape in the map uses), so draw first and change the material afterwards.
+- **Styles** are presets of materials, shown as thumbnails at the top of the Inspector for the selected room, hole,
+  area or line (or, with nothing selected, for the active drawing tool). Click one to apply it, or to draw with it.
+  Right-click it (or use its ⋯ button) to redefine it from the selection or delete it; + adds the selection as a
+  new style. Styles live in `library.xml`; applying one copies its materials, so changing a style later leaves
+  existing shapes alone.
+- The Room, Hole, Area and Line tools draw with the style or materials you chose last for that kind of shape, else
+  the library's first style of that kind, else what the last such shape in the map uses. Draw first and change the
+  materials afterwards.
 
 ### Inspector
 

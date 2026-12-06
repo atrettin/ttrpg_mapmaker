@@ -24,6 +24,11 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   button; the picker searches, filters All / 2D / 1D (preset from the field) and lists the map's own materials first.
   It replaced the Materials panel. Drawing tools need no picked material: a new shape takes the material last picked
   for that kind, else the last such shape's in the map, else the library's first of the matching tile.
+- Styles: `<styles><style kind="room|hole|area|line" …materials/>` in the library, presets (no link from shapes).
+  The inspector shows the kind's strip with rendered thumbnails (`/api/style.png`); click applies (or sets what the
+  tool draws), right-click / ⋯ redefines from the selection or deletes, + adds one. A style naming an unknown
+  material is a warning. Shortcut: thumbnails are cached for an hour by URL, so a re-imported material image shows
+  in them only after a reload.
 - Paths and stairs as lines: `width` on `<line>`, the texture continues through bends, side `surface`/`edges`
   (railings, step lights). The cinema has tiered rows with three lit stair aisles.
 - Multi-level linking: `link="other.map.xml#id"` on any element (checked by `check`), a map switcher with

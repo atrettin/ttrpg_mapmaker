@@ -13,7 +13,7 @@ const S = {
   tool: 'select', sel: null,            // sel = {idx, edge}: element idx in the map file; edge i of it, if picked
   selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
-  floorMat: null, wallMat: null, areaMat: null, lineMat: null,
+  drawWith: {},  // kind -> the materials the next shape of that kind gets (a style's attrs), once one was chosen
   undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true, debug: new Set(), snap: snapPref(),  // debug: GUI-only overlays, never saved
   zoom: 1, panX: 20, panY: 20, mouse: null,
 };
@@ -44,7 +44,7 @@ function uniqueId(doc, prefix) {
   for (let i = 1; ; i++) if (!doc.querySelector(`[id="${prefix}${i}"]`)) return prefix + i;
 }
 function setAttrs(el, attrs) {
-  for (const [k, v] of Object.entries(attrs)) v === null || v === '' ? el.removeAttribute(k) : el.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) v == null || v === '' ? el.removeAttribute(k) : el.setAttribute(k, v);
 }
 
 // ---------- server ----------
@@ -505,17 +505,67 @@ function renderPanels() {
   $('#redo').disabled = !S.redo.length;
 }
 
-// The material a new shape gets: the one picked last, else what the last such shape in the map uses, else the
-// library's first material of the matching tile (2d for floors and areas, 1d for walls and lines).
-// Picking a material in the inspector updates the first of these (see control()).
-function drawMat(kind) {
-  const picked = { floor: S.floorMat, wall: S.wallMat, area: S.areaMat, line: S.lineMat }[kind];
-  if (picked || !S.info) return picked;
-  const [tag, attr] = { floor: ['room', 'floor'], wall: ['room', 'wall'], area: ['area', 'material'], line: ['line', 'material'] }[kind];
-  const used = [...mapDoc()?.querySelectorAll(`${tag}[${attr}]`) ?? []].pop()?.getAttribute(attr);
-  if (used && S.info.materials[used]) return used;
-  const mats = Object.entries(S.info.materials), tile = kind === 'floor' || kind === 'area' ? '2d' : '1d';
-  return (mats.find(([, m]) => m.tile === tile) || mats[0])?.[0] || null;
+// ---------- styles ----------
+// What a style sets, per kind of shape (as model.STYLE_ATTRS): only materials.
+const STYLE_ATTRS = { room: ['floor', 'wall', 'surface'], hole: ['wall', 'surface'], area: ['material', 'surface'], line: ['material', 'surface'] };
+const styleOf = el => Object.fromEntries(STYLE_ATTRS[el.tagName].filter(a => el.hasAttribute(a)).map(a => [a, el.getAttribute(a)]));
+const sameStyle = (kind, x, y) => STYLE_ATTRS[kind].every(a => (x[a] ?? null) === (y[a] ?? null));
+// Set the kind's materials to `attrs` and remove the others ('' stays: an abyss's wall=""); edges keep theirs.
+function applyStyle(el, attrs) {
+  for (const a of STYLE_ATTRS[el.tagName]) attrs[a] == null ? el.removeAttribute(a) : el.setAttribute(a, attrs[a]);
+}
+// The materials a new shape of this kind gets: the style or materials chosen last (S.draw), else the library's first
+// style of the kind, else what the last such shape in the map uses, else the library's first material of the
+// matching tile (2d for floors and areas, 1d for walls and lines). A hole gets nothing: it takes its room's.
+function drawAttrs(kind) {
+  if (S.drawWith[kind] || !S.info) return S.drawWith[kind] || {};
+  const st = S.info.styles.find(x => x.kind === kind);
+  if (st) return st.attrs;
+  const out = {}, mats = Object.entries(S.info.materials);
+  for (const a of { room: ['floor', 'wall'], area: ['material'], line: ['material'] }[kind] || []) {
+    const used = [...mapDoc()?.querySelectorAll(`${kind}[${a}]`) ?? []].pop()?.getAttribute(a);
+    const tile = a === 'floor' || kind === 'area' ? '2d' : '1d';
+    out[a] = used && S.info.materials[used] ? used : (mats.find(([, m]) => m.tile === tile) || mats[0])?.[0];
+  }
+  return out;
+}
+// The strip of a kind's styles at the top of the inspector: a click applies one to `el` (else it is what the tool
+// draws next); right-click or ⋯ redefines or deletes it; + adds the selection (or the tool's materials) as a style.
+function styleStrip(box, kind, el) {
+  sub(box, `${kind[0].toUpperCase()}${kind.slice(1)} styles`);
+  const strip = div(box, 'styles'), cur = el ? styleOf(el) : drawAttrs(kind);
+  for (const st of S.info.styles.filter(x => x.kind === kind)) {
+    const params = new URLSearchParams({ kind, ...st.attrs });
+    const what = STYLE_ATTRS[kind].map(a => `${a} ${st.attrs[a] == null ? 'default' : st.attrs[a] || 'none'}`).join(', ');
+    const f = thumb(strip, `/api/style.png?${q()}&${params}`, `${st.id ? `${st.id}: ` : ''}${what}${st.desc ? `\n${st.desc}` : ''}`,
+      sameStyle(kind, cur, st.attrs), () => {
+        S.drawWith[kind] = st.attrs;
+        if (el) editSel(e => applyStyle(e, st.attrs)); else renderInspector();
+      });
+    const menu = () => styleMenu(f, st, el);
+    f.oncontextmenu = e => { e.preventDefault(); menu(); };
+    button(f, '⋯', e => { e.stopPropagation(); menu(); }).className = 'more';
+  }
+  const add = button(strip, '+', () => edit(S.info.library, doc => {
+    const root = doc.documentElement;
+    const sec = root.querySelector(':scope > styles') || root.appendChild(doc.createElement('styles'));
+    const x = sec.appendChild(doc.createElement('style'));
+    x.setAttribute('kind', kind);
+    for (const [a, v] of Object.entries(el ? styleOf(el) : drawAttrs(kind))) if (v != null) x.setAttribute(a, v);
+  }));
+  add.className = 'add';
+  add.title = el ? `New style from this ${kind}` : `New style from the materials the ${kind} tool draws with`;
+}
+function styleMenu(fig, st, el) {
+  const pop = popover(fig, 'picker stylemenu');
+  const write = fn => () => { closePicker(); edit(st.file, doc => { const x = doc.querySelectorAll('styles > style')[st.n]; return x ? fn(x) : false; }); };
+  const redo = button(pop, 'Redefine from selection', write(x => {
+    for (const a of STYLE_ATTRS[st.kind]) el.hasAttribute(a) ? x.setAttribute(a, el.getAttribute(a)) : x.removeAttribute(a);
+  }));
+  redo.disabled = !el;
+  if (!el) redo.title = `Select a ${st.kind} first`;
+  button(pop, 'Delete style', write(x => { x.remove(); }));
+  place(pop, fig);
 }
 
 // Mark an inspector input so renderInspector() can find it again (data-key) and tell unsaved typing from the
@@ -657,14 +707,14 @@ function control(box, a, cur, onSet, o = {}) {
       const x = button(l.firstChild, `× ${sp.clear}`, ev => { ev.preventDefault(); onSet(null); });
       x.className = 'inline'; x.title = `Remove ${a}`; x.disabled = cur === null;
     }
-  } else if (type === 'mat') {  // thumbnail, name, Pick; `draw`: also what new shapes of this kind get (drawMat);
+  } else if (type === 'mat') {  // thumbnail, name, Pick; `draw`: a kind whose next shape copies the result (drawAttrs);
     head(l);                      // `fallback`: the material an unset value comes to ('' = none)
     const extra = [...(sp.unset ? [[sp.unset, UNSET]] : []), ...(sp.none ? [[sp.none, '']] : [])];
     const unset = cur === null && sp.unset, fb = sp.fallback;
     const text = unset ? (fb != null ? `${sp.unset} (${fb || 'none'})` : sp.unset) : shown === '' ? sp.none ?? 'none' : shown ?? '–';
     matRow(l, unset ? fb : shown, text, {
       cur: cur === null && sp.unset ? UNSET : shown, tile: sp.tile, extra,
-      onPick: v => { if (sp.draw && v && v !== UNSET) S[sp.draw] = v; onSet(v === UNSET ? null : v); },
+      onPick: v => { if (sp.draw) S.drawWith[sp.draw] = { ...sp.drawFrom, [a]: v === UNSET ? undefined : v }; onSet(v === UNSET ? null : v); },
     }).querySelector('button').dataset.key = a;
   } else {  // enum, class: a dropdown
     head(l);
@@ -756,8 +806,14 @@ function buildInspector(box) {
   const el = S.sel && elAt(S.sel.idx);
   $('#map-props').hidden = !!(el || S.selClass);
   if (!el && S.selClass) return renderClass(box, S.selClass);
-  if (!el) { box.innerHTML = '<p class="hint">Map settings. Select an element or a class to inspect it.</p>'; return; }
+  if (!el) {
+    if (STYLE_ATTRS[S.tool]) styleStrip(box, S.tool, null);
+    const p = document.createElement('p'); p.className = 'hint';
+    p.textContent = 'Map settings. Select an element or a class to inspect it.';
+    return box.appendChild(p);
+  }
   if (S.sel.edge != null) return renderEdge(box, el, S.sel.edge);
+  if (STYLE_ATTRS[el.tagName]) styleStrip(box, el.tagName, el);
   const h = document.createElement('h3');
   h.textContent = `<${el.tagName}>`;
   box.appendChild(h);
@@ -791,8 +847,7 @@ function buildInspector(box) {
     }
     if (a === 'surface') o.fallback = surfaceOf(el, null);
     if (a === 'wall' && tag === 'hole') o.fallback = wallOf(el, null) ?? '';
-    const draw = { 'room:floor': 'floorMat', 'room:wall': 'wallMat', 'area:material': 'areaMat', 'line:material': 'lineMat' }[`${tag}:${a}`];
-    if (draw) o.draw = draw;
+    if (STYLE_ATTRS[tag]?.includes(a)) Object.assign(o, { draw: tag, drawFrom: styleOf(el) });
     control(box, a, el.getAttribute(a), setter(loc, a), o);
   }
   const handled = new Set([...list, ...(tag === 'obj' ? ['variant', ...SHADOW_ATTRS, ...LIGHT_ATTRS] : [])]);
@@ -981,11 +1036,22 @@ function usedMats() {
 }
 // A popover by `anchor`: search (Enter picks the first match), All / 2D / 1D (starts at `tile`), the materials this
 // map uses first, then the rest. `extra`: [label, value] choices above them (none, default, inherit); `cur` is marked.
-function openPicker(anchor, { cur, tile = 'all', extra = [], onPick }) {
+// A floating panel (the picker, a style's menu); one at a time, it closes on a click elsewhere, Esc or a new selection.
+// `opener`: the element that opened it: clicks on it toggle it instead of closing and reopening it.
+function popover(opener, cls = 'picker') {
   closePicker();
-  const pop = S.picker = div(document.body, 'picker');
+  const pop = S.picker = div(document.body, cls);
   pop.dataset.sig = S.sel ? `${S.sel.idx}|${S.sel.edge ?? ''}` : '';
-  pop.opener = anchor.closest('label') ?? anchor.parentElement;  // the field: clicks on it toggle, not close-and-reopen
+  pop.opener = opener;
+  return pop;
+}
+function place(pop, anchor) {  // below the anchor (above it if there is no room), inside the window
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = `${Math.max(4, Math.min(r.right - w, innerWidth - w - 4))}px`;
+  pop.style.top = `${r.bottom + h + 4 < innerHeight ? r.bottom + 4 : Math.max(4, r.top - h - 4)}px`;
+}
+function openPicker(anchor, { cur, tile = 'all', extra = [], onPick }) {
+  const pop = popover(anchor.closest('label') ?? anchor.parentElement);
   const head = div(pop, 'row'), q = document.createElement('input');
   q.type = 'search'; q.placeholder = 'Search materials';
   head.appendChild(q);
@@ -1025,9 +1091,7 @@ function openPicker(anchor, { cur, tile = 'all', extra = [], onPick }) {
     if (e.key === 'Enter' && first) pick(first);
   };
   fill();
-  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  pop.style.left = `${Math.max(4, Math.min(r.right - w, innerWidth - w - 4))}px`;
-  pop.style.top = `${r.bottom + h + 4 < innerHeight ? r.bottom + 4 : Math.max(4, r.top - h - 4)}px`;
+  place(pop, anchor);
   q.focus();
 }
 function closePicker() { S.picker?.remove(); S.picker = null; }
@@ -1179,8 +1243,8 @@ function setTool(t) {
     room: 'Drag for a rectangle, or click vertices and click the first one (or press Enter) to close. Alt = off-grid.',
     hole: 'Draw a pillar or abyss inside a room, like a room. wall="" on it removes its wall.',
     door: 'Click on a wall to place a door; drag its ends to resize.',
-    area: `Click vertices of an area (${drawMat('area') || 'import a material first'}); Enter or click the first vertex to close.`,
-    line: `Click points of a line (${drawMat('line') || 'import a material first'}); Enter or double-click to finish.`,
+    area: `Click vertices of an area (${drawAttrs('area').material || 'import a material first'}); Enter or click the first vertex to close.`,
+    line: `Click points of a line (${drawAttrs('line').material || 'import a material first'}); Enter or double-click to finish.`,
     stamp: `Click to place "${S.stampClass || 'pick a class'}". R rotates the next instance.`,
   };
   const why = S.info && CREATE[t] && createBlock(CREATE[t]);
@@ -1272,7 +1336,8 @@ function finishDrawing() {
   if (d.kind === 'room') {
     edit(S.mapPath, doc => {
       const el = doc.createElement('room');
-      setAttrs(el, { id: uniqueId(doc, 'room'), floor: drawMat('floor'), wall: drawMat('wall'), points: fmtPts(pts), smooth });
+      setAttrs(el, { id: uniqueId(doc, 'room'), points: fmtPts(pts), smooth });
+      applyStyle(el, drawAttrs('room'));
       baseOf(doc).appendChild(el);
       return el;
     });
@@ -1284,11 +1349,12 @@ function finishDrawing() {
     editEl(S.mapPath, locator(room), (r, doc) => {
       const el = doc.createElement('hole');
       setAttrs(el, { points: fmtPts(pts), smooth });
+      applyStyle(el, drawAttrs('hole'));
       r.appendChild(el);
       return el;
     });
-  } else if (d.kind === 'area') addElement('area', { material: drawMat('area'), points: fmtPts(pts), smooth });
-  else addElement('line', { material: drawMat('line'), points: fmtPts(pts), smooth });
+  } else if (d.kind === 'area') addElement('area', { ...drawAttrs('area'), points: fmtPts(pts), smooth });
+  else addElement('line', { ...drawAttrs('line'), points: fmtPts(pts), smooth });
 }
 
 function insidePoly([x, y], pts) {  // ray casting
@@ -1390,7 +1456,7 @@ vp.addEventListener('pointerdown', e => {
       S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: S.panX, py: S.panY };
     }
   } else if (['room', 'hole', 'area', 'line'].includes(S.tool)) {
-    if (['area', 'line'].includes(S.tool) && !drawMat(S.tool)) return status('The library has no materials yet: add one in the Import images panel.', true);
+    if (['area', 'line'].includes(S.tool) && !drawAttrs(S.tool).material) return status('The library has no materials yet: add one in the Import images panel.', true);
     const q = snapPt(p, e.altKey);
     S.draw ||= { kind: S.tool, pts: [] };
     const first = S.draw.pts[0], last = S.draw.pts[S.draw.pts.length - 1];

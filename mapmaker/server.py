@@ -61,8 +61,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        for k, v in (headers or {}).items():
+        headers = {"Cache-Control": "no-store", **(headers or {})}
+        for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
@@ -116,6 +116,18 @@ class Handler(BaseHTTPRequestHandler):
                 debug = frozenset(filter(None, q.get("debug", "").split(",")))
                 svg = render_svg(m, a.href, editor=True, lighting=q.get("light") != "0", debug=debug)
                 return self._send(svg, "image/svg+xml")
+            if url.path == "/api/style.png":  # ?kind=room&floor=tiles&...: a style's thumbnail
+                from .model import STYLE_ATTRS
+                from .render import style_preview
+
+                kind = q.get("kind", "")
+                if kind not in STYLE_ATTRS:
+                    return self._send("unknown kind", "text/plain", 400)
+                attrs = {k: v for k, v in q.items() if k in STYLE_ATTRS[kind]}
+                # cacheable: the URL holds the style; shortcut: an edited material image shows after a reload
+                return self._send(
+                    style_preview(mp, kind, attrs), "image/png", headers={"Cache-Control": "max-age=3600"}
+                )
             if url.path == "/api/classes":
                 m, r = load(mp)
                 return self._json(
