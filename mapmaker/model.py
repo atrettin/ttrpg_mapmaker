@@ -220,6 +220,7 @@ class Room:
     blend: float = 0.0  # merged rooms: fade this floor into the group's earlier rooms over this many cells
     edge_props: dict[int, Edge] = field(default_factory=dict)
     ambient: float = 1.0  # light level away from lights on this floor (the map's unless set)
+    ambient_color: str = "#ffffff"  # colour of that ambient light (the map's unless set)
     ao_side: str = "both"
 
 
@@ -336,6 +337,8 @@ class Map:
     export_bounce_points: int = 32  # bounce_points in exported images
     export_light_samples: int = 10  # light_samples in exported images
     background_ambient: float = 1.0  # light level outside the rooms (the map's unless set)
+    ambient_color: str = "#ffffff"  # colour of the ambient light in rooms (lava: orange); rooms may override it
+    background_ambient_color: str = "#ffffff"  # ... and outside the rooms (moonlight: blue); not the rooms' default
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
     rooms: list[Room] = field(default_factory=list)
@@ -345,8 +348,9 @@ class Map:
 
     @property
     def dark(self) -> bool:
-        """Is any part below full light (then the lighting pass runs)?"""
-        return (
+        """Is any part below full light or tinted (then the lighting pass runs)?"""
+        tints = {self.ambient_color, self.background_ambient_color, *(r.ambient_color for r in self.rooms)}
+        return tints != {"#ffffff"} or (
             min(
                 self.ambient,
                 self.background_ambient,
@@ -656,7 +660,17 @@ def load(path: str | Path) -> tuple[Map, Report]:
             return default
         return v
 
+    def ambient_color(el, default):
+        v = el.get("ambient_color")
+        if v is None:
+            return default
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+            ctx.err(el, f"'ambient_color' must be a colour like #8090ff, got {v!r}")
+            return default
+        return v.lower()
+
     m.ambient = ambient(root, 1.0)
+    m.ambient_color = ambient_color(root, "#ffffff")
     for a, lo, hi in [
         ("ao", 0, 1),
         ("shadow_soft", 0, 0.05),
@@ -831,6 +845,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                     m.background_material = need_mat(c, "material", optional=True)
                     m.background_lit = ctx.bool(c, "lit")
                     m.background_ambient = ambient(c, m.ambient)
+                    m.background_ambient_color = ambient_color(c, "#ffffff")
                 elif c.tag == "room":
                     room = Room(
                         idx[c],
@@ -846,6 +861,7 @@ def load(path: str | Path) -> tuple[Map, Report]:
                         merge=c.get("merge") or None,
                         blend=blend(c),
                         ambient=ambient(c, m.ambient),
+                        ambient_color=ambient_color(c, m.ambient_color),
                         ao_side=ao_side(c),
                     )
                     if room.blend and not room.merge:

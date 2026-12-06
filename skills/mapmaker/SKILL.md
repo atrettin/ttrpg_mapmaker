@@ -39,7 +39,7 @@ project/
   <include src="library.xml"/>                                       <!-- materials + classes; local ones override -->
   <materials> … </materials>   <classes> … </classes>                <!-- optional map-local definitions -->
   <base>                                                             <!-- locked="true": GUI can't select it; edit freely anyway -->
-    <background color="#1b1b1b"/>                                    <!-- or material="<material>"; lit, ambient: see Lights -->
+    <background color="#1b1b1b"/>                                    <!-- or material="<material>"; lit, ambient, ambient_color: see Lights -->
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" desc="..."/>
     <room id="cave" floor="stone" wall="rock" smooth="true" points="...">
       <edge i="2" smooth="false" wall="brick"/>                      <!-- per-edge override: edge 2 straight, brick -->
@@ -139,7 +139,10 @@ Library definitions:
   `<edge i>` children and `edges=` so they stay on the same segments.**
 - **Lights**: `ambient` on `<map>` (0 to 1, default 1) is the light level away from lights; 1 means no lighting at
   all. A `<room ambient>` sets its own floor's level (a bright lobby on a dark night), `<background ambient>` the
-  level outside the rooms and in room holes; both default to the map's. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings, unless its layer's light is off (`<layer light_visible>`, default = `visible`; a hidden layer still casts shadows). Walls, closed doors,
+  level outside the rooms and in room holes; both default to the map's. `ambient_color` (`#rrggbb`, default white)
+  tints that ambient light: on `<map>` for the rooms (a lava cavern: `#ff8040`), overridable per `<room>`; on
+  `<background>` for outside and courtyards (moonlight: `#8090ff`), which is not the rooms' default. Lit areas keep
+  their lights' colour; holes and lines take the colour beneath them. A tint alone (ambient 1) still darkens nothing. Below 1, every `<obj>` whose class has a `<light radius color>` lights its surroundings, unless its layer's light is off (`<layer light_visible>`, default = `visible`; a hidden layer still casts shadows). Walls, closed doors,
   `blocks_sight` objects (their first sprite's rectangle) and `<line blocks_sight="true">` (its centre line, e.g. a
   curtain) cast shadows; openings let light through; an object
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an

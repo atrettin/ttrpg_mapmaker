@@ -314,6 +314,20 @@ def ambient_regions(m: Map):
     return {d: g for d, g in regions.items() if d > 0 and not g.is_empty}
 
 
+def tint_regions(m: Map):
+    """{ambient colour: region} for the colours that are not white: each room at its own (else the map's), the
+    rest of the map, and walled holes on lit ground (courtyards), at the background's. Covering as ambient_regions."""
+    regions, covered = {}, shapely.Polygon()
+    add = lambda c, g: regions.__setitem__(c, shapely.union(regions.get(c, shapely.Polygon()), g))
+    for r in reversed(floor_order(m)):
+        yards = [shape(h) for h in r.holes if m.background_lit and h.wall != "" and len(h.points) >= 3]
+        outline = geometry.polygon(shape(r), yards)
+        add(r.ambient_color, outline.difference(covered))
+        covered = covered.union(outline)
+    add(m.background_ambient_color, shapely.box(0, 0, m.width, m.height).difference(covered))
+    return {c: g for c, g in regions.items() if c != "#ffffff" and not g.is_empty}
+
+
 def ao_svg(m: Map) -> list[str]:
     """Ambient occlusion: occluder segments as blurred black strokes, clipped to what is lit, at opacity `ao`.
     Overlapping blurs add up, so corners and narrow gaps come out darker."""
@@ -542,12 +556,28 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
         for d, g in ambient_regions(m).items()
     )
     soft = lambda f, body: f'<g filter="url(#{f})">{"".join(body)}</g>' if body else ""
+    lit_cuts = f'<g{on_floor}>{soft("lsoft", bounces + cuts)}</g>'
+    # ambient colour: multiply each region by its colour, except where lights cut the darkness away (their own
+    # colour shows there): a mask of white minus the same cuts, shared through <use>
+    tints = tint_regions(m)
+    if tints:
+        defs.append(lit_cuts.replace("<g", '<g id="lcuts"', 1))
+        lit_cuts = '<use href="#lcuts"/>'
+        defs.append(
+            f'<mask id="ltint" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
+            f'<rect width="{w}" height="{h}" fill="#fff"/>{lit_cuts}</mask>'
+        )
+    tint = "".join(
+        f'<path d="{" ".join(f"M{_pts(r)}Z" for r in geometry.rings(g))}" fill="{c}" fill-rule="evenodd"/>'
+        for c, g in tints.items()
+    )
+    tint = f'<g mask="url(#ltint)" style="mix-blend-mode:multiply">{tint}</g>' if tint else ""
     return [
         (
             f'<g id="lighting" pointer-events="none"><defs>{"".join(defs)}<clipPath id="lfloor">{floors}</clipPath>'
             f'<mask id="ldark" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">'
-            f'{dark}<g{on_floor}>{soft("lsoft", bounces + cuts)}</g></mask></defs>'
-            f'<rect width="{w}" height="{h}" fill="#000" mask="url(#ldark)"/>'
+            f"{dark}{lit_cuts}</mask></defs>"
+            f'<rect width="{w}" height="{h}" fill="#000" mask="url(#ldark)"/>{tint}'
             f'<g style="mix-blend-mode:screen"><g{on_floor}>{soft("lsoft", glows)}</g></g></g>'
         )
     ]

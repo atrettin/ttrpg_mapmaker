@@ -105,11 +105,15 @@
         <label title="Ground outside the rooms (a yard, a street): lights shine on it"><input type="checkbox" id="bg-lit"> lit</label>
         <input type="number" id="bg-ambient" min="0" max="1" step="0.05" style="width:4.5em"
           title="Ambient light outside the rooms (0–1); empty = the map's ambient">
+        <input type="color" id="bg-ambient_color" title="Colour of the ambient light outside the rooms (moonlight: blue); white = neutral">
       </div>
       <h3>Lighting</h3>
       <div id="lighting">
         <div class="row" title="Map-wide light level: 1 = fully lit, no lighting effect; below 1 the map darkens and lights shine. Rooms and the background can override it with their own ambient.">
           Ambient light <input type="range" id="map-ambient" min="0" max="1" step="0.05"> <output id="map-ambient-val"></output>
+        </div>
+        <div class="row" title="Colour of the ambient light in rooms (a lava cavern: orange); white = neutral. Rooms can override it; the outside has its own, in Background.">
+          Ambient colour (rooms) <input type="color" id="map-ambient_color">
         </div>
         <div class="row" title="Soft shadow where floors meet walls (0 = off)">
           Ambient occlusion <input type="range" id="map-ao" min="0" max="1" step="0.05"> <output id="map-ao-val"></output>

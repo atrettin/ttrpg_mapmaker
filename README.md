@@ -90,6 +90,9 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
 
 - `ambient` on the map sets the light level (1 = fully lit, no lighting). Rooms, holes, lines and the background can
   override it. Lights and shadows only show where some `ambient` is below 1; the Light button toggles them.
+- `ambient_color` tints the ambient light (default white): on the map for the rooms (a lava cavern: orange; rooms
+  can override it in the room inspector), on the background for outside (moonlight: blue). Where lights shine, their
+  own colour shows instead.
 - `ao` on the map adds ambient occlusion (0 = off) near walls; lines and areas are shaded too. `ao_side` on a room,
   hole or edge limits it to the outside or inside (e.g. a raised stage), or turns it off with `none`. On a
   `blocks_sight` line it takes `left` or `right`.

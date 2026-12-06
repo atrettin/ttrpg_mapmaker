@@ -10,7 +10,7 @@ import pytest
 import shapely
 from PIL import Image
 
-from mapmaker import assets
+from mapmaker import assets, geometry
 from mapmaker.export import to_dd2vtt
 from mapmaker.lighting import ambient_regions
 from mapmaker.model import Line, canonical, load
@@ -35,8 +35,8 @@ def edit(path, old, new):
 
 
 def unlit(path):
-    """Strip every ambient= (map, rooms, background): the map is fully lit."""
-    path.write_text(re.sub(r' ambient="[^"]*"', "", path.read_text()))
+    """Strip every ambient= and ambient_color= (map, rooms, background): the map is fully lit, untinted."""
+    path.write_text(re.sub(r' ambient(_color)?="[^"]*"', "", path.read_text()))
 
 
 def test_example_is_clean():
@@ -1155,3 +1155,39 @@ def test_light_shades_in_the_map(tmp_path):
     edit(mp, 'light_shade="circle"', 'light_shade="cone" light_angle="200"')
     _, r = load(mp)
     assert sorted(e.split("'")[1] for e in r.errors) == ["light_angle", "light_shade"]
+
+
+def test_ambient_color(tmp_path):
+    from mapmaker.lighting import lighting_svg, tint_regions
+
+    mp = copy_example(tmp_path)
+    mp.write_text(re.sub(r' ambient_color="[^"]*"', "", mp.read_text()))  # from white, whatever the live example sets
+    m, _ = load(mp)
+    assert tint_regions(m) == {} and "ltint" not in "".join(lighting_svg(m))  # white: no tint pass
+    edit(mp, "<map ", '<map ambient_color="#FF8020" ')
+    edit(mp, "<background ", '<background ambient_color="#4060ff" ')
+    m, r = load(mp)
+    tints = tint_regions(m)
+    assert r.errors == [] and set(tints) == {"#ff8020", "#4060ff"}  # rooms take the map's, outside the background's
+    assert tints["#ff8020"].area + tints["#4060ff"].area == pytest.approx(m.width * m.height)
+    lobby = next(r for r in m.rooms if r.id == "lobby")
+    assert tints["#ff8020"].contains(shapely.Point(geometry.polygon(lobby.points).representative_point()))
+    svg = "".join(lighting_svg(m))
+    assert 'mask="url(#ltint)" style="mix-blend-mode:multiply"' in svg and '<use href="#lcuts"/>' in svg
+    assert svg.count('id="lcuts"') == 1  # the light cuts are shared by the darkness and the tint masks
+
+    # a room overrides the map's colour; white rooms are left alone
+    edit(mp, '<room id="lobby"', '<room id="lobby" ambient_color="#ffffff"')
+    m, _ = load(mp)
+    lobby = next(r for r in m.rooms if r.id == "lobby")
+    inside = shapely.Point(geometry.polygon(lobby.points).representative_point())
+    assert lobby.ambient_color == "#ffffff" and not any(g.contains(inside) for g in tint_regions(m).values())
+
+    # a tint alone (everything at ambient 1) still runs the lighting pass
+    mp.write_text(re.sub(r' ambient="[^"]*"', "", mp.read_text()))
+    m, _ = load(mp)
+    assert m.dark and 'id="lighting"' in render_svg(m, str)
+
+    edit(mp, 'ambient_color="#4060ff"', 'ambient_color="blue"')
+    _, r = load(mp)
+    assert any("'ambient_color' must be a colour" in e for e in r.errors)

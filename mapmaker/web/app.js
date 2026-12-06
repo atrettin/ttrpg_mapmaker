@@ -461,6 +461,8 @@ function renderPanels() {
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
+  $('#bg-ambient_color').value = bg?.getAttribute('ambient_color') ?? '#ffffff';
+  $('#map-ambient_color').value = doc.documentElement.getAttribute('ambient_color') ?? '#ffffff';
   $('#map-name').value = doc.documentElement.getAttribute('name') ?? '';
   $('#map-width').value = doc.documentElement.getAttribute('width') ?? '';
   $('#map-width').placeholder = '20';  // the model's default
@@ -571,6 +573,7 @@ const ATTRS = {
   fade: { type: 'bool', def: 'false', label: 'fade ends' },
   blocks_sight: { type: 'bool', def: 'false' }, blocks_movement: { type: 'bool', def: 'false' }, shadow: { type: 'bool' },
   ambient: { type: 'num', min: 0, max: 1, step: 0.05 },
+  ambient_color: { type: 'color', label: 'ambient colour' },
   blend: { type: 'num', min: 0, max: 3, step: 0.05, def: '0' },
   width: { type: 'num', min: 0.05, max: 4, step: 0.05, positive: true },
   rot: { type: 'num', min: 0, max: 360, step: 5, def: '0' },
@@ -605,7 +608,7 @@ const ATTRS = {
 // The element inspector's controls, in this fixed order (identity, geometry, materials, appearance, lighting, flags,
 // link, desc); every one is always shown, the unset ones greyed. Other present attributes follow, sorted by name.
 const SHOWN = {
-  room: ['id', 'points', 'floor', 'wall', 'surface', 'edges', 'merge', 'blend', 'smooth', 'flip', 'ambient', 'ao_side', 'link', 'desc'],
+  room: ['id', 'points', 'floor', 'wall', 'surface', 'edges', 'merge', 'blend', 'smooth', 'flip', 'ambient', 'ambient_color', 'ao_side', 'link', 'desc'],
   hole: ['id', 'points', 'wall', 'surface', 'edges', 'smooth', 'ambient', 'ao_side', 'link', 'desc'],
   area: ['id', 'points', 'material', 'surface', 'edges', 'blend', 'smooth', 'link', 'desc'],
   line: ['id', 'points', 'material', 'width', 'surface', 'edges', 'fade', 'smooth', 'flip', 'blocks_sight', 'ambient', 'ao_side', 'link', 'desc'],
@@ -790,6 +793,7 @@ function buildInspector(box) {
       o.inherit = base?.getAttribute('ambient') ?? root.getAttribute('ambient') ?? '1';
       if (tag === 'line') o.inheritLabel = "floor's";  // the level beneath varies along the line: the slider shows the map's
     }
+    if (a === 'ambient_color') o.inherit = mapDoc().documentElement.getAttribute('ambient_color') ?? '#ffffff';  // the map's rooms default
     if (a === 'wall' && tag === 'hole') Object.assign(o, { none: 'abyss (no wall)', unset: "room's wall" });
     if (a === 'wall' && tag === 'room') o.unset = 'no wall';  // a room without walls has no wall attribute
     if (a === 'desc') o.label = 'desc (optional)';
@@ -1489,6 +1493,9 @@ $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
 $('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 $('#bg-lit').onchange = e => bgEdit({ lit: e.target.checked ? 'true' : null });
 $('#bg-ambient').onchange = e => bgEdit({ ambient: e.target.value });
+const neutral = v => v.toLowerCase() === '#ffffff' ? null : v;  // white ambient light is the default: no attribute
+$('#bg-ambient_color').onchange = e => bgEdit({ ambient_color: neutral(e.target.value) });
+$('#map-ambient_color').onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { ambient_color: neutral(e.target.value) }));
 $('#map-name').onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { name: e.target.value || null }));
 for (const a of ['width', 'height', 'ppc']) {
   $(`#map-${a}`).onchange = e => {
