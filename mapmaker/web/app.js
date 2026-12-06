@@ -962,8 +962,12 @@ function matRow(parent, id, text, opts) {
   const name = document.createElement('span'); name.className = 'name';
   name.textContent = id && !m ? `${text} (missing)` : text;
   row.append(img, name);
-  const b = button(row, 'Pick', ev => { ev.preventDefault(); ev.stopPropagation(); openPicker(b, opts); });
+  const b = button(row, 'Pick', ev => {  // a second click on the field closes the picker it opened
+    ev.preventDefault(); ev.stopPropagation();
+    if (S.picker?.opener === (b.closest('label') ?? row)) closePicker(); else openPicker(b, opts);
+  });
   b.title = 'Choose a material';
+  if (!row.closest('label')) for (const x of [img, name]) x.onclick = () => b.click();  // a label does this itself
   return row;
 }
 // Every material the current map refers to, in document order.
@@ -981,6 +985,7 @@ function openPicker(anchor, { cur, tile = 'all', extra = [], onPick }) {
   closePicker();
   const pop = S.picker = div(document.body, 'picker');
   pop.dataset.sig = S.sel ? `${S.sel.idx}|${S.sel.edge ?? ''}` : '';
+  pop.opener = anchor.closest('label') ?? anchor.parentElement;  // the field: clicks on it toggle, not close-and-reopen
   const head = div(pop, 'row'), q = document.createElement('input');
   q.type = 'search'; q.placeholder = 'Search materials';
   head.appendChild(q);
@@ -1026,7 +1031,9 @@ function openPicker(anchor, { cur, tile = 'all', extra = [], onPick }) {
   q.focus();
 }
 function closePicker() { S.picker?.remove(); S.picker = null; }
-document.addEventListener('pointerdown', e => { if (S.picker && !S.picker.contains(e.target)) closePicker(); }, true);
+document.addEventListener('pointerdown', e => {
+  if (S.picker && !S.picker.contains(e.target) && !S.picker.opener.contains(e.target)) closePicker();
+}, true);
 
 // small DOM helpers for the inspector
 function button(parent, text, fn) {
