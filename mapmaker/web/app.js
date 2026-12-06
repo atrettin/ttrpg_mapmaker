@@ -586,6 +586,11 @@ const ATTRS = {
   light_color: { type: 'color', def: '#ffffff', label: 'color' },
   light_intensity: { type: 'num', min: 0, max: 2, step: 0.05, def: '1', label: 'intensity' },
   light_size: { type: 'num', min: 0, max: 2, step: 0.05, def: '0.3', label: 'size (cells, wider penumbras)' },
+  light_shade: { type: 'enum', options: ['none', 'circle', 'beam'], def: 'none', label: 'shade (circle: even disc, beam: cone)' },
+  light_azimuth: { type: 'num', min: 0, max: 360, step: 5, def: '0', label: 'beam direction (°, 90 = down, turns with the object)' },
+  light_angle: { type: 'num', min: 1, max: 180, step: 1, def: '60', label: 'beam angle (°)' },
+  light_fade: { type: 'num', min: 0, max: 90, step: 1, def: '10', label: 'beam fade (° beyond the angle)' },
+  light_width: { type: 'num', min: 0, max: 10, step: 0.05, def: '0', label: 'beam width at the light (cells)' },
   kind: { type: 'enum', options: ['door', 'opening'], def: 'door' },
   ao_side: { type: 'enum', def: 'both' },  // options depend on the element
   floor: { type: 'mat' }, material: { type: 'mat' }, wall: { type: 'mat' },
@@ -701,7 +706,8 @@ const setter = (loc, a) => v => editEl(S.mapPath, loc, e => { v === null ? e.rem
 
 // The Shadow section. get(a) -> the attribute's value or null; set(a) -> its onSet; inherited: for an object, the
 // class's values by attribute (they show greyed until overridden); otherwise `blocksMovement` is the default of `shadow`.
-const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity', 'light_size'];
+const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity', 'light_size', 'light_shade', 'light_azimuth', 'light_angle', 'light_fade', 'light_width'];
+const BEAM_ATTRS = ['light_azimuth', 'light_angle', 'light_fade', 'light_width'];
 const SHADOW_ATTRS = ['shadow', 'shadow_opacity', 'shadow_blur', 'shadow_distance', 'shadow_angle'];
 function shadowSection(box, get, set, inherited, blocksMovement, off) {
   sub(box, 'Shadow');
@@ -715,10 +721,10 @@ function shadowSection(box, get, set, inherited, blocksMovement, off) {
 }
 
 // The Light section. `has`: the class has a <light> (an object can only override one); get(a) -> the value of
-// light / light_radius / light_color / light_intensity / light_size or null; set(a) -> its onSet; inherited: for an object, the
-// class's light {radius, color, intensity, size} (greyed until overridden). A class sets its own <light> child instead
+// light or a light_* value (LIGHT_ATTRS) or null; set(a) -> its onSet; inherited: for an object, the
+// class's light {radius, color, ...} (greyed until overridden). A class sets its own <light> child instead
 // (see renderClass), so its `light` checkbox adds or removes it.
-const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1', size: '0.3' };
+const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1', size: '0.3', shade: 'none', azimuth: '0', angle: '60', fade: '10', width: '0' };
 function lightSection(box, has, get, set, inherited, off) {
   sub(box, 'Light');
   const on = (get('light') ?? 'true') === 'true' && has;
@@ -729,6 +735,7 @@ function lightSection(box, has, get, set, inherited, off) {
     const k = a.slice(6), d = (inherited?.[k] ?? LIGHT_DEFAULT[k]);
     const p = { inherit: String(d) };
     if (!on) p.disabled = 'Light is off';
+    else if (BEAM_ATTRS.includes(a) && (get('light_shade') ?? inherited?.shade ?? 'none') !== 'beam') p.disabled = 'Only for shade = beam';
     if (!inherited) delete p.inherit;
     control(box, a, get(a) ?? (inherited ? null : String(d)), set(a), inherited ? p : { ...p, def: null });
   }

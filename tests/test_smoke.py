@@ -6,6 +6,7 @@ import shutil
 from io import BytesIO
 from pathlib import Path
 
+import pytest
 import shapely
 from PIL import Image
 
@@ -386,7 +387,7 @@ def test_bounce_glows_from_its_wall_points_weighted_by_the_light_they_get():
     glow = r'<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)" fill="url\(#lgb\)" fill-opacity="([\d.]+)"'
     glows = [tuple(map(float, g)) for g in re.findall(glow, svg)]
     assert glows and svg.count('radialGradient id="lgb"') == 1  # one gradient, fitted to each glow
-    _o, radius, *_ = next(light_geometry(m))
+    radius = next(light_geometry(m))[1].radius
     assert math.isclose(glows[0][2], radius * 0.4, abs_tol=1e-3)  # each glow reaches bounce_reach of the light's radius
     assert all(0 < op <= 0.5 for *_g, op in glows)  # bounce x the light arriving, never more than bounce
     assert len({(x, y) for x, y, *_ in glows}) == len(glows)  # centred on distinct wall points, not the light
@@ -1010,19 +1011,20 @@ def test_light_overrides(tmp_path):
 
     mp = copy_example(tmp_path)
     m, _ = load(mp)
-    (o, _r, _c, power, _s), n = lights(m)[0], len(lights(m))
+    (o, lt), n = lights(m)[0], len(lights(m))
+    power = lt.intensity
     assert power == 1 and len(to_dd2vtt(m)["lights"]) == n
     assert not re.search(
         r'url\(#lg\d+\)" fill-opacity="[^"]*" mask="url\(#lc', "".join(lighting_svg(m))
     )  # intensity 1: the cut as before
     lib = mp.parent / "library.xml"
     lib.write_text(re.sub(r"<light ", '<light intensity="0.5" ', lib.read_text(), count=1))
-    assert 0.5 in [x[3] for x in lights(load(mp)[0])]  # a class's own intensity is read
+    assert 0.5 in [lt.intensity for _o, lt in lights(load(mp)[0])]  # a class's own intensity is read
     mid = f'<obj class="{o.cls}" x="{o.x:g}" y="{o.y:g}"'
     assert mid in mp.read_text()
     edit(mp, mid, mid + ' light_radius="9" light_color="#112233" light_intensity="0.5" light_size="1"')
     m, r = load(mp)
-    assert r.errors == [] and lights(m)[0][1:] == (9, "#112233", 0.5, 1)  # the instance wins over the class
+    assert r.errors == [] and lights(m)[0][1][:4] == (9, "#112233", 0.5, 1)  # the instance wins over the class
     assert to_dd2vtt(m)["lights"][0]["intensity"] == 0.5 and "fill-opacity" in lighting_svg(m)[0]
     edit(mp, 'light_radius="9"', 'light="false"')
     m, r = load(mp)
@@ -1054,7 +1056,7 @@ def test_layer_light_visible(tmp_path):
     ]:
         edit(mp, base, base + attrs)
         m, r = load(mp)
-        n_tl = sum((it.x, it.y) == (9, 9) for it, *_ in lights(m))
+        n_tl = sum((it.x, it.y) == (9, 9) for it, _lt in lights(m))
         assert r.errors == [] and n_tl == on and len(to_dd2vtt(m)["lights"]) == len(lights(m)), attrs
         edit(mp, base + attrs, base)
     edit(mp, base, base + ' light_visible="maybe"')
@@ -1086,12 +1088,12 @@ def test_light_size_per_light(tmp_path):
     lib = mp.parent / "library.xml"
     edit(lib, '<light radius="4" color="#ffcc88"', '<light radius="4" color="#ffcc88" size="0.8"')
     m, r = load(mp)
-    assert r.errors == [] and (m.classes["lamp"].light or ())[3:] == (0.8,)
-    assert (m.classes["torch"].light or ())[3:] == (0.3,)  # the default
+    assert r.errors == [] and getattr(m.classes["lamp"].light, "size", None) == 0.8
+    assert getattr(m.classes["torch"].light, "size", None) == 0.3  # the default
     lamp = next(o for lay in m.layers for o in lay.items if getattr(o, "cls", None) == "lamp")
-    assert (effective_light(m, lamp) or ())[3:] == (0.8,)
+    assert getattr(effective_light(m, lamp), "size", None) == 0.8
     lamp.light["light_size"] = 0  # an instance's light_size overrides the class's
-    assert (effective_light(m, lamp) or ())[3:] == (0,)
+    assert getattr(effective_light(m, lamp), "size", None) == 0
     assert "#5aff7d" in "".join(debug_rays_svg(m))  # the debug overlay draws the sizes and samples
 
     rect = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
@@ -1102,3 +1104,54 @@ def test_light_size_per_light(tmp_path):
     edit(lib, 'size="0.8"', 'size="3"')
     _, r = load(mp)
     assert any("'size' must be between 0 and 2" in e for e in r.errors)
+
+
+def test_light_shades():
+    from mapmaker.lighting import beam_factor, falloff, profile
+    from mapmaker.model import Light
+
+    lamp = Light(4, size=0.4, shade="circle")
+    assert falloff(0.8, profile(lamp)) > 0.9 > falloff(0.8)  # an even disc, then a sharp edge as wide as the light
+    assert falloff(1, profile(lamp)) == 0
+    beam = Light(8, shade="beam", azimuth=0, angle=40, fade=10, width=1)
+    f = beam_factor(beam, 90, (0, 0), [(0, 5), (0, -5), (5, 0), (0.4, 0.01)])  # rot 90: the beam points down
+    assert f[0] == 1 and f[1] == 0 and f[2] == 0 and f[3] == 1  # ahead, behind, beside; within its width at the start
+    edge = [(5 * math.sin(math.radians(a)), 5 * math.cos(math.radians(a))) for a in (20, 25, 30)]
+    assert list(beam_factor(beam._replace(width=0), 90, (0, 0), edge)) == pytest.approx([1, 0.5, 0])  # fades linearly
+
+
+def test_light_shades_in_the_map(tmp_path):
+    from mapmaker.lighting import beam_factor, bounce_sources, debug_rays_svg, lighting_svg, lights, visibility
+
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    beam = 'shade="beam" azimuth="90" angle="30" fade="0" width="0.5"'
+    edit(lib, '<light radius="4" color="#ffcc88"', f'<light radius="4" color="#ffcc88" {beam}')
+    m, r = load(mp)
+    lamps = [(o, lt) for o, lt in lights(m) if o.cls == "lamp"]
+    assert r.errors == [] and lamps
+    o, lt = lamps[0]
+    assert (lt.shade, lt.azimuth, lt.angle, lt.fade, lt.width) == ("beam", 90, 30, 0, 0.5)
+    svg = "".join(lighting_svg(m))
+    n_beams = svg.count('<mask id="lz')
+    assert n_beams == len(lamps) and svg.count('mask="url(#lz') == 2 * n_beams  # each masks its cut and its glow
+    assert "<polygon" in "".join(debug_rays_svg(m))  # the beam's outline in the debug overlay
+
+    # only walls inside the beam bounce: a room lit from its middle, the beam pointing down
+    rect = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
+    poly = visibility((5, 5), rect, 20)
+    pts = bounce_sources((5, 5), 20, poly, 16, lambda p: beam_factor(lt, 0, (5, 5), p))
+    assert pts and all(y > 9 for _x, y in pts)  # all on the bottom wall
+
+    # an object overrides the shade; a circle reshapes the falloff instead of masking
+    mid = f'<obj class="lamp" x="{o.x:g}" y="{o.y:g}"'
+    assert mid in mp.read_text()
+    edit(mp, mid, mid + ' light_shade="circle"')
+    m, r = load(mp)
+    lt = next(lt for p, lt in lights(m) if (p.x, p.y) == (o.x, o.y))
+    assert r.errors == [] and lt.shade == "circle"
+    assert 'stop-opacity="0.9"' in "".join(lighting_svg(m))  # the even disc's plateau
+
+    edit(mp, 'light_shade="circle"', 'light_shade="cone" light_angle="200"')
+    _, r = load(mp)
+    assert sorted(e.split("'")[1] for e in r.errors) == ["light_angle", "light_shade"]

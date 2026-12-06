@@ -11,7 +11,7 @@ import shapely
 
 from . import geometry
 from .export import _obj_outline
-from .model import Area, Line, Map, Obj, edge_ao_side, effective_light
+from .model import Area, Light, Line, Map, Obj, edge_ao_side, effective_light
 from .render import _f, _pts, _region, edge_of, floor_order, line_widths, merge_groups, shape, wall_segments
 
 ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius between wall endpoints
@@ -71,11 +71,12 @@ def visibility(origin, segments, radius):
     return [tuple(p) for p in (origin + t[:, None] * d).tolist()]
 
 
-def bounce_sources(origin, radius, poly, points=16):
+def bounce_sources(origin, radius, poly, points=16, weight=None):
     """The wall points a light's one-bounce fill comes from: up to `points` of its rays' wall hits, each nudged off
     the wall toward the light. Each ray weighs the arc it covers at its hit (distance x its share of angle), and the
     picks sit at evenly spaced positions along the cumulative weight: about equal spacing along the walls, not equal
-    angles (systematic sampling with P ~ arc, so no seed and no clumps)."""
+    angles (systematic sampling with P ~ arc, so no seed and no clumps). weight(hit points) -> a factor per hit
+    (a beam's: walls outside it get no points)."""
     o = np.asarray(origin, float)
     pts = np.asarray(poly, float).reshape(-1, 2)
     r = np.hypot(*(pts - o).T)
@@ -84,7 +85,9 @@ def bounce_sources(origin, radius, poly, points=16):
         return []
     ang = np.arctan2(*(pts - o).T[::-1])
     share = ((np.roll(ang, -1) - np.roll(ang, 1)) % (2 * np.pi)) / 2  # half the gap to each neighbouring ray
-    cum = np.cumsum(r[hit] * share[hit])
+    cum = np.cumsum(r[hit] * share[hit] * (1 if weight is None else weight(pts[hit])))
+    if cum[-1] <= 0:
+        return []
     at = (np.arange(min(points, len(hit))) + 0.5) * cum[-1] / min(points, len(hit))
     out = []
     for p in pts[hit[np.unique(np.searchsorted(cum, at))]]:
@@ -121,22 +124,80 @@ def lit_levels(polys):
     return levels
 
 
-def falloff(t):
+FALLOFF = ((0, 1), (0.5, 0.7), (1, 0))  # (distance / radius, light): a bare light's radial gradient
+
+
+def profile(lt: Light):
+    """A light's falloff stops: a circle shade lights an even disc, then drops over a band as wide as the light."""
+    if lt.shade == "circle":
+        e = min(1, max(0.02, lt.size / lt.radius))
+        return ((0, 1), (1 - e, 0.9), (1, 0))
+    return FALLOFF
+
+
+def falloff(t, stops=FALLOFF):
     """The primary light's falloff at `t` = distance / radius, as its radial gradient draws it."""
-    return float(np.interp(t, [0, 0.5, 1], [1, 0.7, 0]))
+    return float(np.interp(t, [a for a, _ in stops], [b for _, b in stops]))
 
 
-def bounce_region(origin, segments, radius, poly, points=16, reach=0.6):
+def beam_factor(lt: Light, rot, origin, pts):
+    """How much of a light reaches each of `pts` through its shade: 1 inside a beam's angle, fading to 0 over its
+    fade; 1 everywhere for other shades. The angle is measured from the beam's start, `width` wide."""
+    pts = np.asarray(pts, float).reshape(-1, 2)
+    if lt.shade != "beam":
+        return np.ones(len(pts))
+    az = math.radians(lt.azimuth + rot)
+    d = pts - np.asarray(origin, float)
+    u = d[:, 0] * math.cos(az) + d[:, 1] * math.sin(az)
+    v = -d[:, 0] * math.sin(az) + d[:, 1] * math.cos(az)
+    phi = np.degrees(np.arctan2(np.maximum(np.abs(v) - lt.width / 2, 0), u))
+    a = lt.angle / 2
+    if lt.fade <= 0:
+        return (phi <= a).astype(float)
+    return np.clip((a + lt.fade - phi) / lt.fade, 0, 1)
+
+
+def beam_wedge(lt: Light, rot, origin, half, reach):
+    """A beam's outline at `half` degrees either side of its axis: from its start (`width` wide, across the light)
+    out to `reach`, closed by an arc."""
+    az, w = math.radians(lt.azimuth + rot), lt.width / 2
+    dirn = lambda a: (math.cos(a), math.sin(a))
+    n = dirn(az + math.pi / 2)
+    left, right = (origin[0] + n[0] * w, origin[1] + n[1] * w), (origin[0] - n[0] * w, origin[1] - n[1] * w)
+    h = math.radians(min(half, 179.9))
+    arc = [az + h - 2 * h * k / 16 for k in range(17)]
+    far = [(origin[0] + reach * c, origin[1] + reach * s) for c, s in map(dirn, arc)]
+    return [left, *far, right]
+
+
+BEAM_STEPS = 6  # nested wedges drawing a beam's fade
+
+
+def beam_levels(lt: Light, rot, origin, reach):
+    """A beam's fade as nested wedges, widest first: a mask of them at 1/n, ..., 1 (as lit_levels) ramps linearly
+    from the beam's angle out to angle + fade."""
+    a, f = lt.angle / 2, lt.fade
+    if f <= 0:
+        return [beam_wedge(lt, rot, origin, a, reach)]
+    return [
+        beam_wedge(lt, rot, origin, a + f * (BEAM_STEPS - k + 0.5) / BEAM_STEPS, reach)
+        for k in range(1, BEAM_STEPS + 1)
+    ]
+
+
+def bounce_region(origin, segments, radius, poly, points=16, reach=0.6, stops=FALLOFF, beam=None):
     """A light's one-bounce fill, as [(bounce point, what it sees within `radius * reach` clipped to the light's disc,
-    the light arriving there)]: each point glows from itself, weighted by the primary falloff at its wall."""
-    srcs = bounce_sources(origin, radius, poly, points) if reach > 0 else []
+    the light arriving there)]: each point glows from itself, weighted by the primary falloff (`stops`) at its wall
+    and the beam factor there (`beam(points)`, None = no shade)."""
+    srcs = bounce_sources(origin, radius, poly, points, beam) if reach > 0 else []
     disc = shapely.Point(origin).buffer(radius)
     out = []
     for p in srcs:
         # buffer(0) repairs the rare self-touching ray polygon, which would make the intersection raise
         seen = shapely.Polygon(visibility(p, segments, radius * reach)).buffer(0).intersection(disc)
         if not seen.is_empty:
-            out.append((p, seen, falloff(np.hypot(p[0] - origin[0], p[1] - origin[1]) / radius)))
+            lit = falloff(np.hypot(p[0] - origin[0], p[1] - origin[1]) / radius, stops)
+            out.append((p, seen, lit * (1 if beam is None else float(beam([p])[0]))))
     return out
 
 
@@ -170,10 +231,10 @@ def occluders(m: Map, skip=None, one_sided=None):
 
 
 def lights(m: Map):
-    """(obj, radius, color, intensity, size) for every object with a light (not on layers whose light is off: a hidden
+    """(obj, Light) for every object with a light (not on layers whose light is off: a hidden
     layer's, unless it sets light_visible)."""
     return [
-        (it, *lt)
+        (it, lt)
         for lay in m.layers
         if lay.light_visible
         for it in lay.items
@@ -345,13 +406,18 @@ def ao_use(n: int, region) -> str:
 
 
 def light_geometry(m: Map):
-    """(obj, radius, color, intensity, size, origin, occluder segments, visibility polygon) for every light."""
+    """(obj, Light, origin, occluder segments, visibility polygon) for every light."""
     every = occluders(m)  # once: smoothing the walls is the slow part; only a blocks_sight light needs its own list
-    for o, radius, color, power, size in lights(m):
+    for o, lt in lights(m):
         k = m.classes.get(o.cls)
         segs = occluders(m, skip=o) if k and k.blocks_sight else every
         origin = light_origin(m, (o.x, o.y), segs)
-        yield o, radius, color, power, size, origin, segs, visibility(origin, segs, radius)
+        yield o, lt, origin, segs, visibility(origin, segs, lt.radius)
+
+
+def beam_of(lt: Light, o: Obj, origin):
+    """The beam factor of a light as a function of points, for bounce_region; None if it has no beam."""
+    return (lambda pts: beam_factor(lt, o.rot, origin, pts)) if lt.shade == "beam" else None
 
 
 DEBUG_COLORS = {"radius": "#ffd400", "ray": "#ff7a00", "bounce": "#00c8ff", "reach": "#ff3cf0", "size": "#5aff7d"}
@@ -370,15 +436,23 @@ def debug_rays_svg(m: Map) -> list[str]:
     circle = lambda p, r, col, dash="": (
         f'<circle cx="{_f(p[0])}" cy="{_f(p[1])}" r="{_f(r)}" stroke="{col}" stroke-width="0.025"{dash}/>'
     )
-    for _o, radius, _color, _power, size, origin, segs, poly in light_geometry(m):
+    for o, lt, origin, segs, poly in light_geometry(m):
+        radius, size = lt.radius, lt.size
         out.append(f'<g opacity="0.6">{"".join(line(origin, p, c["ray"]) for p in poly)}</g>')
         out.append(circle(origin, radius, c["radius"]))
         if size > 0:
             out.append(circle(origin, size / 2, c["size"]))
+        if lt.shade == "beam":  # its angle (solid) and where its fade ends (dashed)
+            for half, dash in ((lt.angle / 2, ""), (lt.angle / 2 + lt.fade, ' stroke-dasharray="0.1 0.075"')):
+                wedge = _pts(beam_wedge(lt, o.rot, origin, half, radius))
+                out.append(f'<polygon points="{wedge}" stroke="{c["radius"]}" stroke-width="0.025"{dash}/>')
+        elif lt.shade == "circle":  # where its even disc starts to drop
+            out.append(circle(origin, radius * profile(lt)[1][0], c["radius"], ' stroke-dasharray="0.1 0.075"'))
         for q in light_samples(origin, segs, size, m.light_samples):
             out.append(f'<circle cx="{_f(q[0])}" cy="{_f(q[1])}" r="0.03" fill="{c["size"]}"/>')
         reach = radius * m.bounce_reach
-        srcs = bounce_sources(origin, radius, poly, m.bounce_points) if m.bounce and reach > 0 else []
+        beam = beam_of(lt, o, origin)
+        srcs = bounce_sources(origin, radius, poly, m.bounce_points, beam) if m.bounce and reach > 0 else []
         for p in srcs:
             rays = "".join(line(p, q, c["bounce"]) for q in visibility(p, segs, reach))
             out.append(f'<g opacity="0.5">{rays}</g>')
@@ -388,42 +462,61 @@ def debug_rays_svg(m: Map) -> list[str]:
     return out
 
 
+def _level_paths(levels) -> str:
+    """Nested regions (each a list of rings), widest first, as white mask paths at 1/n, 1/(n-1), ..., 1: where k of
+    them overlap, the mask is exactly k/n."""
+    return "".join(
+        f'<path d="{" ".join(f"M{_pts(r)}Z" for r in rings)}" fill="#fff" fill-opacity="{_f(1 / (len(levels) - j))}" '
+        f'fill-rule="evenodd"/>'
+        for j, rings in enumerate(levels)
+    )
+
+
 def lighting_svg(m: Map, export: bool = False) -> list[str]:
     """Darkness over the whole map, as opaque as 1-ambient in each region (a mask of white at that opacity), cut
     away by each light's falloff inside its visibility polygon, then a faint glow of the light's colour in the same
     clip. A one-bounce fill cuts into the shadows: a faint glow from each bounce point, falling off with distance
     from that point, clipped to what it sees. All cuts (and glows) are blurred together, so shadow edges are soft:
-    two blurs per map, not per light. shortcut: the penumbra is the
-    same width everywhere, not wider with distance from the occluder."""
+    two blurs per map, not per light. Shadows come from samples spread over the light (lit_levels), so penumbras
+    widen away from the occluder. A shade reshapes the falloff (circle) or masks it to a fading cone (beam)."""
     points, nsamples = (
         (m.export_bounce_points, m.export_light_samples) if export else (m.bounce_points, m.light_samples)
     )
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
-    for i, (o, radius, color, power, size, origin, segs, poly) in enumerate(light_geometry(m)):
-        color = escape(color)
-        c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'
-        bounce = bounce_region(origin, segs, radius, poly, points, m.bounce_reach) if m.bounce else []
-        samples = light_samples(origin, segs, size, nsamples)
-        levels = lit_levels([poly if q == origin else visibility(q, segs, radius) for q in samples])
-        lit_mask = "".join(  # shortcut: the falloff stays centred on the light, only shadows come from samples
-            f'<path d="{" ".join(f"M{_pts(r)}Z" for r in geometry.rings(g))}" fill="#fff" '
-            f'fill-opacity="{_f(1 / (len(levels) - j))}" fill-rule="evenodd"/>'
-            for j, g in enumerate(levels)
-            if not g.is_empty
+    for i, (o, lt, origin, segs, poly) in enumerate(light_geometry(m)):
+        radius, color, power, stops, beam = (
+            lt.radius,
+            escape(lt.color),
+            lt.intensity,
+            profile(lt),
+            beam_of(lt, o, origin),
         )
+        c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'
+        bounce = bounce_region(origin, segs, radius, poly, points, m.bounce_reach, stops, beam) if m.bounce else []
+        samples = light_samples(origin, segs, lt.size, nsamples)
+        levels = lit_levels([poly if q == origin else visibility(q, segs, radius) for q in samples])
+        # shortcut: the falloff stays centred on the light, only shadows come from samples
+        lit_mask = _level_paths([geometry.rings(g) for g in levels if not g.is_empty])
+        mask = lambda mid, body: (
+            f'<mask id="{mid}" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">{body}</mask>'
+        )
+        grad = "".join(f'<stop offset="{_f(t)}" stop-color="#000" stop-opacity="{_f(v)}"/>' for t, v in stops)
         defs.append(
-            f'<mask id="lc{i}" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">{lit_mask}</mask>'
-            f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>'
-            f'<stop offset="0" stop-color="#000"/><stop offset="0.5" stop-color="#000" stop-opacity="0.7"/>'
-            f'<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
+            mask(f"lc{i}", lit_mask) + f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>{grad}'
+            f"</radialGradient>"
             f'<radialGradient id="lk{i}" gradientUnits="userSpaceOnUse" {c}>'
             f'<stop offset="0" stop-color="{color}" stop-opacity="{_f(GLOW_OPACITY * power)}"/>'
             f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></radialGradient>'
         )
         cut = f' fill-opacity="{_f(min(1, power))}"' if power != 1 else ""  # intensity > 1 only brightens the glow
-        cuts.append(f'<circle {c} fill="url(#lg{i})"{cut} mask="url(#lc{i})"/>')
-        glows.append(f'<circle {c} fill="url(#lk{i})" mask="url(#lc{i})"/>')
+        cut = f'<circle {c} fill="url(#lg{i})"{cut} mask="url(#lc{i})"/>'
+        glow = f'<circle {c} fill="url(#lk{i})" mask="url(#lc{i})"/>'
+        if beam is not None:  # the cone's mask over the shadows' mask: SVG multiplies them
+            defs.append(mask(f"lz{i}", _level_paths([[q] for q in beam_levels(lt, o.rot, origin, radius + lt.width)])))
+            cut, glow = (f'<g mask="url(#lz{i})">{s}</g>' for s in (cut, glow))
+        cuts.append(cut)
+        glows.append(glow)
         reach = radius * m.bounce_reach
         for j, (p, seen, incident) in enumerate(bounce):
             rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(seen))

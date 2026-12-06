@@ -98,11 +98,14 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
   map: `shadow_soft`, `bounce`, `bounce_points`, `bounce_reach`, `light_samples` (sliders in the map's Lighting
   section). The preview keeps the counts low; PNG export uses `export_bounce_points` and `export_light_samples`
   (Lighting (export only) section).
-- **Debug → Show light rays** (top bar, GUI only, not saved) draws each light's radius (yellow), its size and shadow samples (green), its rays (orange),
+- **Debug → Show light rays** (top bar, GUI only, not saved) draws each light's radius (yellow), its size and shadow samples (green), a beam's angle (solid) and fade (dashed), its rays (orange),
   the bounce points (magenta dots) with their rays (cyan) and reach (dashed magenta).
 - **Light sources:** a class's Light section makes it a light (a `<light>` child) with a radius, colour, intensity
-  (0–2, exported as the `.dd2vtt` light intensity) and size (diameter in cells, 0–2: wider penumbras). An object can
-  override these per instance (`light="false"`, `light_radius`, `light_color`, `light_intensity`, `light_size`).
+  (0–2, exported as the `.dd2vtt` light intensity), size (diameter in cells, 0–2: wider penumbras) and shade: `circle`
+  (an even disc with a sharp edge, a street lamp) or `beam` (a cone, a headlight: direction, angle, fade, starting
+  width; it turns with the object). An object can override these per instance (`light="false"`, `light_radius`,
+  `light_color`, `light_intensity`, `light_size`, `light_shade`, `light_azimuth`, `light_angle`, `light_fade`,
+  `light_width`).
 
 ### Multiple floors
 

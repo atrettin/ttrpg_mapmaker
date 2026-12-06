@@ -56,8 +56,14 @@ def to_dd2vtt(m: Map) -> dict:
             if k.blocks_sight and (outline := _obj_outline(m, it)):
                 obj_los.append([xy(p) for p in outline])
     lights = [
-        {"position": xy((o.x, o.y)), "range": r, "intensity": i, "color": "ff" + c.lstrip("#").lower(), "shadows": True}
-        for o, r, c, i, _size in light_sources(m)
+        {
+            "position": xy((o.x, o.y)),
+            "range": lt.radius,
+            "intensity": lt.intensity,
+            "color": "ff" + lt.color.lstrip("#").lower(),
+            "shadows": True,
+        }
+        for o, lt in light_sources(m)  # shortcut: .dd2vtt lights have no direction, so a beam exports as a point light
     ]
     return {
         "format": 0.3,
