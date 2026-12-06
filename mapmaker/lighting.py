@@ -72,15 +72,22 @@ def visibility(origin, segments, radius):
 
 
 def bounce_sources(origin, radius, poly, points=16):
-    """The wall points a light's one-bounce fill comes from: up to `points` of its rays' wall hits (spread by index
-    over the hits, sorted by angle), each nudged off the wall toward the light."""
+    """The wall points a light's one-bounce fill comes from: up to `points` of its rays' wall hits, each nudged off
+    the wall toward the light. Each ray weighs the arc it covers at its hit (distance x its share of angle), and the
+    picks sit at evenly spaced positions along the cumulative weight: about equal spacing along the walls, not equal
+    angles (systematic sampling with P ~ arc, so no seed and no clumps)."""
     o = np.asarray(origin, float)
     pts = np.asarray(poly, float).reshape(-1, 2)
-    hit = np.flatnonzero(np.hypot(*(pts - o).T) < radius * (1 - 1e-6))
+    r = np.hypot(*(pts - o).T)
+    hit = np.flatnonzero(r < radius * (1 - 1e-6))
     if not len(hit) or points < 1:
         return []
+    ang = np.arctan2(*(pts - o).T[::-1])
+    share = ((np.roll(ang, -1) - np.roll(ang, 1)) % (2 * np.pi)) / 2  # half the gap to each neighbouring ray
+    cum = np.cumsum(r[hit] * share[hit])
+    at = (np.arange(min(points, len(hit))) + 0.5) * cum[-1] / min(points, len(hit))
     out = []
-    for p in pts[hit[np.linspace(0, len(hit) - 1, min(points, len(hit))).round().astype(int)]]:
+    for p in pts[hit[np.unique(np.searchsorted(cum, at))]]:
         d = np.hypot(*(o - p))
         out.append(tuple(p + (o - p) / max(d, 1e-9) * min(BOUNCE_PULL, d)))
     return out

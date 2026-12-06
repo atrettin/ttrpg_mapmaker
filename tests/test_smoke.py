@@ -359,6 +359,21 @@ def test_bounce_fills_shadow_but_not_other_rooms():
     assert not Polygon(poly).contains(Point(17, 5)) and not fill.contains(Point(17, 5))  # next room: neither
 
 
+def test_bounce_points_spread_along_walls_not_angles():
+    from mapmaker.lighting import bounce_sources, visibility
+
+    rect = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
+    segs = rect + [((3, 4), (3, 6))]  # a pillar right by the light: wide in angle, short in wall length
+    poly = visibility((2, 5), segs, 20)
+    srcs = bounce_sources((2, 5), 20, poly, 16)
+    on_pillar = sum(abs(x - 3) < 0.1 and 4 <= y <= 6 for x, y in srcs)
+    assert len(srcs) == 16 and on_pillar <= 2  # ~2 of ~32 wall length; picking by angle put 6 there
+    assert len(set(srcs)) == 16 and bounce_sources((2, 5), 20, poly, 16) == srcs  # distinct, deterministic
+    # fewer wall hits than points: each hit at most once, never more points than hits
+    few = [(0.5, 0), (2.5, 0)] + [(1.5 + 0.5 * math.cos(t), 0.5 * math.sin(t)) for t in (1.0, 2.0)]
+    assert 0 < len(bounce_sources((1.5, 0), 1, few, 16)) <= 2
+
+
 def test_lighting_knobs(tmp_path):
     from mapmaker.lighting import lighting_svg
 
