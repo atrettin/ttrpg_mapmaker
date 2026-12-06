@@ -594,6 +594,7 @@ const ATTRS = {
   light_angle: { type: 'num', min: 1, max: 180, step: 1, def: '60', label: 'beam angle (°)' },
   light_fade: { type: 'num', min: 0, max: 90, step: 1, def: '10', label: 'beam fade (° beyond the angle)' },
   light_width: { type: 'num', min: 0, max: 10, step: 0.05, def: '0', label: 'beam width at the light (cells)' },
+  light_over: { type: 'bool', def: 'true', label: 'over its sprite (off: the sprite stays out of its own light)' },
   kind: { type: 'enum', options: ['door', 'opening'], def: 'door' },
   ao_side: { type: 'enum', def: 'both' },  // options depend on the element
   floor: { type: 'mat' }, material: { type: 'mat' }, wall: { type: 'mat' },
@@ -709,7 +710,7 @@ const setter = (loc, a) => v => editEl(S.mapPath, loc, e => { v === null ? e.rem
 
 // The Shadow section. get(a) -> the attribute's value or null; set(a) -> its onSet; inherited: for an object, the
 // class's values by attribute (they show greyed until overridden); otherwise `blocksMovement` is the default of `shadow`.
-const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity', 'light_size', 'light_shade', 'light_azimuth', 'light_angle', 'light_fade', 'light_width'];
+const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity', 'light_size', 'light_shade', 'light_azimuth', 'light_angle', 'light_fade', 'light_width', 'light_over'];
 const BEAM_ATTRS = ['light_azimuth', 'light_angle', 'light_fade', 'light_width'];
 const SHADOW_ATTRS = ['shadow', 'shadow_opacity', 'shadow_blur', 'shadow_distance', 'shadow_angle'];
 function shadowSection(box, get, set, inherited, blocksMovement, off) {
@@ -727,7 +728,7 @@ function shadowSection(box, get, set, inherited, blocksMovement, off) {
 // light or a light_* value (LIGHT_ATTRS) or null; set(a) -> its onSet; inherited: for an object, the
 // class's light {radius, color, ...} (greyed until overridden). A class sets its own <light> child instead
 // (see renderClass), so its `light` checkbox adds or removes it.
-const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1', size: '0.3', shade: 'none', azimuth: '0', angle: '60', fade: '10', width: '0' };
+const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1', size: '0.3', shade: 'none', azimuth: '0', angle: '60', fade: '10', width: '0', over: 'true' };
 function lightSection(box, has, get, set, inherited, off) {
   sub(box, 'Light');
   const on = (get('light') ?? 'true') === 'true' && has;

@@ -14,7 +14,20 @@ import shapely
 from PIL import Image
 
 from . import geometry
-from .model import Area, Hole, Label, Line, Map, Obj, curved, edge_line_surface, edge_material, edge_surface, edge_wall
+from .model import (
+    Area,
+    Hole,
+    Label,
+    Line,
+    Map,
+    Obj,
+    curved,
+    edge_line_surface,
+    edge_material,
+    edge_surface,
+    edge_wall,
+    effective_light,
+)
 
 EPS = 1e-6
 DOOR_THICKNESS = 0.2
@@ -738,7 +751,9 @@ def _obj(m: Map, o: Obj, href, di, drops: dict | None) -> str:
             '<rect x="-0.5" y="-0.5" width="1" height="1" fill="#f0f" fill-opacity="0.4" '
             'stroke="#f0f" stroke-width="0.05"/>'
         )
-    g = f'<g{di(o.idx)} transform="{tf}">{"".join(body)}</g>'
+    lt = effective_light(m, o)
+    sid = f' id="lspr{o.idx}"' if lt and not lt.over else ""  # the lighting keeps its own light off this silhouette
+    g = f'<g{di(o.idx)}{sid} transform="{tf}">{"".join(body)}</g>'
     # the filter wraps the transform group so the offset stays in map space
     look = _shadow_look(k, o) if drops is not None else None
     if not look:

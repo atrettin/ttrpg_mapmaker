@@ -45,7 +45,8 @@ LIGHT_SHADES = ("none", "circle", "beam")
 class Light(NamedTuple):
     """A <light>'s values. shade: "circle" lights an even disc with a sharp edge (a street lamp's shade), "beam" a
     cone (a headlight): `angle` degrees wide around `azimuth` (degrees, 90 = down, turned with the object's rot),
-    fading out over `fade` more degrees, `width` cells wide where it leaves the light."""
+    fading out over `fade` more degrees, `width` cells wide where it leaves the light. over=False draws the object's
+    sprite over its own light (a car under its headlights): its silhouette is kept out of that light."""
 
     radius: float
     color: str = "#ffffff"
@@ -56,6 +57,7 @@ class Light(NamedTuple):
     angle: float = 60.0
     fade: float = 10.0
     width: float = 0.0
+    over: bool = True
 
 
 # per value: (low, high) of a number, or the allowed words; radius > 0, color #rrggbb, azimuth any finite number
@@ -442,6 +444,8 @@ class _Ctx:
                 msg = "a colour like #ffd9a0"
             elif key == "shade":
                 ok, msg = v in LIGHT_SHADES, f"one of {', '.join(LIGHT_SHADES)}"
+            elif key == "over":
+                ok, msg, v = v in ("true", "false"), "true or false", v == "true"
             else:
                 v = self.num(el, a, 1.0)
                 ok = math.isfinite(v) and (0 < v if key == "radius" else not rng or rng[0] <= v <= rng[1])

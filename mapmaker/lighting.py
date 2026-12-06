@@ -498,6 +498,7 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
     )
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
+    drawn = {id(it) for lay in m.layers if lay.visible for it in lay.items}  # objects whose sprite is drawn
     for i, (o, lt, origin, segs, poly) in enumerate(light_geometry(m)):
         radius, color, power, stops, beam = (
             lt.radius,
@@ -529,6 +530,15 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
         if beam is not None:  # the cone's mask over the shadows' mask: SVG multiplies them
             defs.append(mask(f"lz{i}", _level_paths([[q] for q in beam_levels(lt, o.rot, origin, radius + lt.width)])))
             cut, glow = (f'<g mask="url(#lz{i})">{s}</g>' for s in (cut, glow))
+        if not lt.over and id(o) in drawn:  # the sprite over its own light: its silhouette (render's lspr) masked out
+            defs.append(
+                mask(
+                    f"lo{i}",
+                    f'<rect width="{w}" height="{h}" fill="#fff"/>'
+                    f'<g filter="url(#lblack)"><use href="#lspr{o.idx}"/></g>',
+                )
+            )
+            cut, glow = (f'<g mask="url(#lo{i})">{s}</g>' for s in (cut, glow))
         cuts.append(cut)
         glows.append(glow)
         reach = radius * m.bounce_reach
@@ -546,6 +556,10 @@ def lighting_svg(m: Map, export: bool = False) -> list[str]:
             '<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
         )
     region = f'filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"'
+    if "lblack" in "".join(defs):  # a sprite's silhouette: black where it is opaque
+        defs.append(
+            f'<filter id="lblack" {region}><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/></filter>'
+        )
     defs.append(f'<filter id="lsoft" {region}><feGaussianBlur stdDeviation="{_f(m.shadow_soft)}"/></filter>')
     lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
     floors = f'<path d="{lit}" clip-rule="evenodd"/>' if lit else ""

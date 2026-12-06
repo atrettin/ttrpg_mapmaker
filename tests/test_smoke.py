@@ -31,7 +31,19 @@ def find(pattern, text):
 
 
 def edit(path, old, new):
-    path.write_text(path.read_text().replace(old, new))
+    text = path.read_text()
+    assert old in text, old  # a stale anchor would otherwise test the unedited map
+    path.write_text(text.replace(old, new))
+
+
+def lobby_end(path):
+    """The end of the lobby's self-closing <room> tag, from its last attribute on (the GUI may reorder them)."""
+    return find(r'<room id="lobby"[^>]*?(\s\w+="[^"]*"\s*/>)', path.read_text()).group(1)
+
+
+def close_lobby(end, children):
+    """`end` (from lobby_end) with the tag opened and `children` inside."""
+    return end.rstrip("/> ").rstrip() + ">" + children + "</room>"
 
 
 def unlit(path):
@@ -116,14 +128,14 @@ def test_smooth_room_and_door_check(tmp_path):
     edit(mp, 'id="lobby" ', 'id="lobby" smooth="true" ')
     m, r = load(mp)
     assert sum("door must lie on a straight edge" in e for e in r.errors) == 3  # both hall doors and the entrance
-    lobby_end = 'desc="Lobby with ticket counter." />'
-    straight = 'desc="Lobby with ticket counter."><edge i="0" smooth="false"/><edge i="2" smooth="false"/></room>'
-    edit(mp, lobby_end, straight)
+    end = lobby_end(mp)
+    straight = close_lobby(end, '<edge i="0" smooth="false"/><edge i="2" smooth="false"/>')
+    edit(mp, end, straight)
     m, r = load(mp)
     assert r.errors == []  # doors on straight edges of a smooth room
     lobby = next(rm for rm in m.rooms if rm.id == "lobby")
     assert (12.0, 25.0) in {s[2] for s in wall_segments(m) if s[0] is lobby}  # the entrance cuts the straight wall
-    edit(mp, straight, lobby_end)
+    edit(mp, straight, end)
     for door in re.findall(r"<door [^>]*/>", mp.read_text()):
         edit(mp, door, "")
     m, r = load(mp)
@@ -641,8 +653,8 @@ def test_smooth_per_edge():
 
 def test_edge_overrides(tmp_path):
     mp = copy_example(tmp_path)
-    lobby_end = 'desc="Lobby with ticket counter." />'
-    edit(mp, lobby_end, 'desc="Lobby with ticket counter."><edge i="0" wall="rock"/><edge i="2" wall=""/></room>')
+    end = lobby_end(mp)
+    edit(mp, end, close_lobby(end, '<edge i="0" wall="rock"/><edge i="2" wall=""/>'))
     m, r = load(mp)
     assert r.errors == []
     lobby = next(rm for rm in m.rooms if rm.id == "lobby")
@@ -1191,3 +1203,38 @@ def test_ambient_color(tmp_path):
     edit(mp, 'ambient_color="#4060ff"', 'ambient_color="blue"')
     _, r = load(mp)
     assert any("'ambient_color' must be a colour" in e for e in r.errors)
+
+
+def test_sprite_over_its_own_light(tmp_path):
+    from mapmaker.lighting import lighting_svg, lights
+
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    lamp = '<light radius="4" color="#ffcc88"'
+    unlit(mp)
+    edit(mp, "<map ", '<map ambient="0.2" bounce="0" ')  # dark, so its own light is all that lights the lamp
+    assert lights(load(mp)[0])[0][1].over  # by default the light is drawn over its sprite
+
+    def shade(mm) -> int:  # the brightness at the first lamp's centre
+        px = Image.open(BytesIO(render_png(mm))).convert("L").load()
+        return int(px[int(1.8 * mm.ppc), int(17.8 * mm.ppc)])  # type: ignore
+
+    m = load(mp)[0]
+    m.ppc = 20
+    before = shade(m)
+    edit(lib, lamp, lamp + ' over="false"')  # the class sets it
+    m, r = load(mp)
+    m.ppc = 20
+    assert r.errors == [] and not any(lt.over for o, lt in lights(m) if o.cls == "lamp")
+    svg = render_svg(m, lambda p: str(p))
+    lamps = [o for o, _ in lights(m) if o.cls == "lamp"]
+    assert all(f'id="lspr{o.idx}"' in svg for o in lamps)  # the sprite's silhouette, kept out of its own light
+    assert svg.count('<mask id="lo') == len(lamps) and svg.count('mask="url(#lo') == 2 * len(lamps)  # cut, glow
+    assert shade(m) < before - 50  # the lamp's sprite (at its centre) is no longer lit by its own light
+
+    mid = '<obj class="lamp" x="1.8" y="17.8"'
+    edit(mp, mid, mid + ' light_over="true"')  # an instance overrides its class
+    m, r = load(mp)
+    assert r.errors == [] and "".join(lighting_svg(m)).count('<mask id="lo') == len(lamps) - 1
+    edit(mp, 'light_over="true"', 'light_over="maybe"')
+    assert any("'light_over' must be true or false" in e for e in load(mp)[1].errors)
