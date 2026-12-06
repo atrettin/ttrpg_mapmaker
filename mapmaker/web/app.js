@@ -502,8 +502,8 @@ function renderPanels() {
     });
     mats.appendChild(li);
   }
-  $('#cur-floor').textContent = S.floorMat || '–';
-  $('#cur-wall').textContent = S.wallMat || '–';
+  $('#cur-floor').textContent = drawMat('floor') || '–';
+  $('#cur-wall').textContent = drawMat('wall') || '–';
 
   // classes
   const cls = $('#classes'), impCls = $('#imp-class');
@@ -534,6 +534,18 @@ function renderPanels() {
   renderInspector();
   $('#undo').disabled = !S.undo.length;
   $('#redo').disabled = !S.redo.length;
+}
+
+// The material a new shape gets: the one picked last, else what the last such shape in the map uses, else the
+// library's first material of the matching tile (2d for floors and areas, 1d for walls and lines).
+function drawMat(kind) {
+  const picked = { floor: S.floorMat, wall: S.wallMat, area: S.areaMat, line: S.lineMat }[kind];
+  if (picked || !S.info) return picked;
+  const [tag, attr] = { floor: ['room', 'floor'], wall: ['room', 'wall'], area: ['area', 'material'], line: ['line', 'material'] }[kind];
+  const used = [...mapDoc()?.querySelectorAll(`${tag}[${attr}]`) ?? []].pop()?.getAttribute(attr);
+  if (used && S.info.materials[used]) return used;
+  const mats = Object.entries(S.info.materials), tile = kind === 'floor' || kind === 'area' ? '2d' : '1d';
+  return (mats.find(([, m]) => m.tile === tile) || mats[0])?.[0] || null;
 }
 
 function pickMaterial(kind, id) {
@@ -1089,8 +1101,8 @@ function setTool(t) {
     room: 'Drag for a rectangle, or click vertices and click the first one (or press Enter) to close. Alt = off-grid.',
     hole: 'Draw a pillar or abyss inside a room, like a room. wall="" on it removes its wall.',
     door: 'Click on a wall to place a door; drag its ends to resize.',
-    area: `Click vertices of an area (${S.areaMat || 'pick a 2D material'}); Enter or click the first vertex to close.`,
-    line: `Click points of a line (${S.lineMat || 'pick a 1D material'}); Enter or double-click to finish.`,
+    area: `Click vertices of an area (${drawMat('area') || 'import a material first'}); Enter or click the first vertex to close.`,
+    line: `Click points of a line (${drawMat('line') || 'import a material first'}); Enter or double-click to finish.`,
     stamp: `Click to place "${S.stampClass || 'pick a class'}". R rotates the next instance.`,
   };
   const why = S.info && CREATE[t] && createBlock(CREATE[t]);
@@ -1182,7 +1194,7 @@ function finishDrawing() {
   if (d.kind === 'room') {
     edit(S.mapPath, doc => {
       const el = doc.createElement('room');
-      setAttrs(el, { id: uniqueId(doc, 'room'), floor: S.floorMat, wall: S.wallMat, points: fmtPts(pts), smooth });
+      setAttrs(el, { id: uniqueId(doc, 'room'), floor: drawMat('floor'), wall: drawMat('wall'), points: fmtPts(pts), smooth });
       baseOf(doc).appendChild(el);
       return el;
     });
@@ -1197,8 +1209,8 @@ function finishDrawing() {
       r.appendChild(el);
       return el;
     });
-  } else if (d.kind === 'area') addElement('area', { material: S.areaMat, points: fmtPts(pts), smooth });
-  else addElement('line', { material: S.lineMat, points: fmtPts(pts), smooth });
+  } else if (d.kind === 'area') addElement('area', { material: drawMat('area'), points: fmtPts(pts), smooth });
+  else addElement('line', { material: drawMat('line'), points: fmtPts(pts), smooth });
 }
 
 function insidePoly([x, y], pts) {  // ray casting
@@ -1300,8 +1312,7 @@ vp.addEventListener('pointerdown', e => {
       S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: S.panX, py: S.panY };
     }
   } else if (['room', 'hole', 'area', 'line'].includes(S.tool)) {
-    if (S.tool === 'area' && !S.areaMat) return status('Pick a 2D material and press its "Area" button first.', true);
-    if (S.tool === 'line' && !S.lineMat) return status('Pick a 1D material and press its "Line" button first.', true);
+    if (['area', 'line'].includes(S.tool) && !drawMat(S.tool)) return status('The library has no materials yet: add one in the Import images panel.', true);
     const q = snapPt(p, e.altKey);
     S.draw ||= { kind: S.tool, pts: [] };
     const first = S.draw.pts[0], last = S.draw.pts[S.draw.pts.length - 1];
