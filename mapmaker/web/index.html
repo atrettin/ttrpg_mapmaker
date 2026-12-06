@@ -94,13 +94,16 @@
         <label>Px/cell <input type="number" id="map-ppc" min="1" max="1000" step="1" title="Pixels per cell in PNG and dd2vtt exports"></label>
       </div>
       <h3>Background</h3>
-      <div class="row">
-        <input type="color" id="bg-color" title="Background colour">
-        <span id="bg-material"></span>
-        <label title="Ground outside the rooms (a yard, a street): lights shine on it"><input type="checkbox" id="bg-lit"> lit</label>
-        <input type="number" id="bg-ambient" min="0" max="1" step="0.05" style="width:4.5em"
-          title="Ambient light outside the rooms (0–1); empty = the map's ambient">
-        <input type="color" id="bg-ambient_color" title="Colour of the ambient light outside the rooms (moonlight: blue); white = neutral">
+      <div id="background">
+        <div class="row" title="Colour outside the rooms, under the texture">Colour <input type="color" id="bg-color"></div>
+        <div class="row" title="Texture outside the rooms (grass, a street)">Texture <span id="bg-material"></span></div>
+        <label class="row" title="Ground outside the rooms (a yard, a street): lights shine on it"><input type="checkbox" id="bg-lit"> Lit by lights</label>
+        <div class="row" title="Ambient light outside the rooms (0–1); empty = the map's ambient">
+          Ambient light (outside) <input type="number" id="bg-ambient" min="0" max="1" step="0.05" style="width:4.5em">
+        </div>
+        <div class="row" title="Colour of the ambient light outside the rooms (moonlight: blue); white = neutral">
+          Ambient colour (outside) <input type="color" id="bg-ambient_color">
+        </div>
       </div>
       <h3>Lighting</h3>
       <div id="lighting">

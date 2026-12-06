@@ -457,6 +457,7 @@ function renderPanels() {
     { cur: bgMat, tile: '2d', extra: [['no texture', '']], onPick: v => bgEdit({ material: v || null }) });
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
+  $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';  // empty: the map's
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
   $('#bg-ambient_color').value = bg?.getAttribute('ambient_color') ?? '#ffffff';
   $('#map-ambient_color').value = doc.documentElement.getAttribute('ambient_color') ?? '#ffffff';

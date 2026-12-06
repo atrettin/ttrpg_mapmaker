@@ -49,7 +49,8 @@ section { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 #map-props input[type=text], #map-size input { width: 100%; box-sizing: border-box; }
 #map-props label { color: var(--muted); font-size: 11px; }
 #map-name-row label, #map-size label { flex: 1; min-width: 0; }
-#lighting .row, #lighting-export .row { align-items: center; }
+#lighting .row, #lighting-export .row, #background .row { align-items: center; }
+#background label.row { color: inherit; font-size: inherit; }
 #lighting input[type=range], #lighting-export input[type=range] { flex: 1; min-width: 0; }
 #lighting output, #lighting-export output { flex: none; width: 5ch; text-align: right; font-variant-numeric: tabular-nums; }  /* fixed: a resizing slider jitters */
 ul { list-style: none; margin: 0; padding: 0; }
