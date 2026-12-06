@@ -39,7 +39,7 @@
       <sprite w="0.6" h="0.6">
         <variant src="assets/torch.png" />
       </sprite>
-      <light radius="5" color="#ffb060" />
+      <light radius="1.5" color="#ffb060" />
     </class>
     <class id="mushroom" desc="Cluster of glowing cave mushrooms, 1x1 cell, round so orientation does not matter. Emits a faint cyan light.">
       <sprite w="1" h="1">
@@ -62,6 +62,16 @@
         <variant src="assets/lantern.png" />
       </sprite>
       <light radius="4" color="#ffd890" />
+    </class>
+    <class id="streetlamp" desc="Street lamp with a shade, seen from above, 0.7x0.7 cells, square so orientation does not matter. Lights an even disc with a sharp edge.">
+      <sprite w="0.7" h="0.7">
+        <variant src="assets/lantern.png" />
+      </sprite>
+      <light radius="3" color="#ffe6b0" shade="circle" over="false" />
+    </class>
+    <class id="car" blocks_movement="true" desc="Car seen from above, 2.2x1.1 cells. At rot=0 it faces +x; its headlights throw a beam that way.">
+      <sprite w="2.2" h="1.1" src="assets/car.png" />
+      <light radius="8" color="#fff6dc" intensity="1.2" shade="beam" angle="30" fade="12" width="1" over="false" />
     </class>
   </classes>
 </library>

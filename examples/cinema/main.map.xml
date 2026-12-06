@@ -1,9 +1,9 @@
 <map version="1" name="Cinema" width="22" height="28" ppc="100" ambient="0.4" ao="0.5">
   <include src="library.xml" />
-  <base locked="true">
-    <background color="#1b1b1b" material="concrete" lit="true" ambient="0.35" />
+  <base>
+    <background color="#1b1b1b" material="concrete" lit="true" ambient="0.6" ambient_color="#deddfd" />
     <room id="hall" floor="carpet" wall="brick" points="1,1 21,1 21,17 1,17" ambient="0.5" desc="Main screening hall." />
-    <room id="lobby" floor="tiles" wall="brick" points="1,17 21,17 21,25 1,25" ambient="0.95" desc="Lobby with ticket counter." />
+    <room id="lobby" floor="tiles" wall="brick" points="1,17 21,17 21,25 1,25" ambient="0.95" desc="Lobby with ticket counter." ambient_color="#ffffff" />
     <door id="hall-door" kind="door" from="3.5,17" to="5.5,17" desc="Back entrance to the hall, left." />
     <door id="hall-door-right" kind="door" from="16.5,17" to="18.5,17" desc="Back entrance to the hall, right." />
     <door id="entrance" kind="opening" from="10,25" to="12,25" desc="Street entrance." />

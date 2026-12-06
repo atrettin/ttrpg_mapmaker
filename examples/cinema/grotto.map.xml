@@ -1,10 +1,10 @@
-<map version="1" name="Grotto" width="30" height="22" ppc="100" ambient="0.2" ao="0.4">
+<map version="1" name="Grotto" width="30" height="22" ppc="100" ambient="0.2" bounce_reach="0.15" bounce_soft="1" bounce="0.25" light_size="0.2" light_samples="5">
   <include src="library.xml" />
-  <base>
+  <base locked="true">
     <background color="#000000" />
     <room id="ladder-chamber" floor="cavefloor" wall="rock" merge="grotto" smooth="true" points="2.5,4 3.5,2.2 6,1.8 8,3 9.5,3.6 11.2,3.5 11.6,5.4 9.5,5.6 8,5.2 8,7 6.5,8.3 4,8 2.5,6.5" desc="A natural cave below the cinema, four chambers strung along one winding passage. This one holds the ladder up to the trap door." />
     <room id="pillar-hall" floor="gravel" wall="rock" merge="grotto" blend="0.8" smooth="true" points="9.8,3.8 11,3.2 12.5,2 16,1.5 19.5,2.2 21.5,4.5 21.8,7.5 21.3,9.6 22.4,11.6 20.6,12.2 19.8,11.2 18.5,10.2 15.5,10.5 12.5,9.8 11.2,7.5 11,5.6 9.8,5.4" desc="A high hall floored with loose gravel that crunches underfoot; sneaking across it is hard.">
-      <hole id="pillar" smooth="true" points="15,4.3 16.3,4 17,5 16.4,6.1 15.2,6.2 14.6,5.2" desc="A thick rock pillar holding up the hall's ceiling." />
+      <hole id="pillar" smooth="true" points="17.625,3 17.75,3 18,3.125 17.875,3.5 17.375,3.5 17.375,3.25" desc="A thick rock pillar holding up the hall's ceiling." />
     </room>
     <room id="abyss-hall" floor="slate" wall="rock" merge="grotto" blend="0.5" smooth="true" points="20.6,10.3 22.5,10.5 25,10.2 28,11.5 29,14.5 28.5,18 26,20.3 22.5,20.5 20.5,19 18.5,18.4 17.6,18.4 17.6,16.4 19.5,16.6 20.3,15.8 20.5,13 19.9,11.4" desc="Wet slate around the abyss: slick, so running here risks a fall.">
       <hole id="abyss" wall="" surface="cliff" smooth="true" points="23.5,13 25.5,12.5 27.3,13.8 27.2,16.3 25.5,17.8 23.6,17 23,15" desc="The abyss: a sheer shaft of unknown depth. A dropped stone is never heard to land; cold air rises from it." />
@@ -15,27 +15,26 @@
     <area id="pool" material="water" blend="0.8" points="4,14 7,13.2 10,14 10.8,16.5 9.5,18.8 6,19.2 3.8,17.5" desc="Shallow pool, knee-deep and ice cold; difficult terrain. Something glints on the bottom near the middle." smooth="true" />
     <line id="path" material="dirtpath" points="5.2,3.9,1 6.384,4.582,1 8.5,4.1,0.8 10,4.4,0.7 11.8,5.3,0.8 13.2,7.3,1.2 16,8.3,1.4 18.8,8.8,1.2 20.4,10.2,0.7 21.4,12,0.9 21.8,14.8,1.1 21.6,17.3,1 19.5,17.6,0.7 17,17.4,0.6 14.5,17.4,0.7 12.5,16.8,1 10.6,16.3,1.2" desc="A trodden earth path from the ladder down to the pool; it narrows in the passages." smooth="true" />
     <line id="bridge" material="bridge" points="25.3,11.6 25.3,18.6" width="1.1" desc="A creaking plank bridge across the abyss on old ropes; it sways, and one plank near the middle is rotten." />
+    <obj class="torch" x="9.875" y="4.75" />
   </layer>
   <layer id="furniture" name="Furniture">
     <obj id="grotto-ladder" class="ladder" x="4.8" y="2.9" link="main.map.xml#trapdoor" desc="Arrival point: the ladder up to the trap door behind the cinema screen." />
-    <obj class="torch" x="3.1" y="5.2" rot="270" />
-    <obj class="torch" x="16" y="2.05" />
+    <obj class="torch" x="3.1" y="5.2" rot="270" light_radius="2" />
     <obj class="torch" x="28.4" y="14.5" rot="90" />
     <obj class="torch" x="9" y="20" rot="180" />
     <obj class="torch" x="3.4" y="16.2" rot="270" />
+    <obj class="streetlamp" x="18.625" y="7.175" light_size="0.35" light_radius="2" light_over="true" />
+    <obj class="car" x="19.775" y="6.125" rot="240" shadow_blur="0" light_size="0.5" light_fade="10" light_angle="20" light_azimuth="0" light_width="0.6" light_over="false" />
     <obj class="mushroom" x="6.5" y="7.2" />
-    <obj class="mushroom" x="12.8" y="8.6" />
     <obj class="mushroom" x="26.3" y="19" />
-    <obj class="mushroom" x="16.5" y="17.8" />
-    <obj class="mushroom" x="4.2" y="13.8" />
-    <obj class="mushroom" x="11.3" y="13.6" />
+    <obj class="mushroom" x="16.75" y="17.8" />
+    <obj class="mushroom" x="4.325" y="13.8" />
+    <obj class="mushroom" x="10.8" y="13.35" />
   </layer>
-  <layer id="gm" name="GM notes" gm="true">
+  <layer id="gm" name="GM notes" gm="true" visible="false">
     <label x="5.5" y="6.6" text="Ladder chamber" size="0.5" />
     <label x="18.5" y="4" text="Pillar hall" size="0.6" />
     <label x="25" y="11.4" text="The Abyss" size="0.6" />
     <label x="7" y="12.8" text="Pool grotto" size="0.6" />
-    <obj class="torch" x="21.5" y="7.5" />
-    <obj class="torch" x="11.5" y="5.5" />
   </layer>
 </map>
