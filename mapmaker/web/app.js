@@ -13,7 +13,7 @@ const S = {
   selClass: null,                      // class shown in the Inspector when no element is selected
   activeLayer: null, stampClass: null, stampRot: 0,
   floorMat: null, wallMat: null, areaMat: null, lineMat: null,
-  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true, snap: snapPref(),
+  undo: [], redo: [], busy: false, drag: null, draw: null, grid: true, light: true, debug: new Set(), snap: snapPref(),  // debug: GUI-only overlays, never saved
   zoom: 1, panX: 20, panY: 20, mouse: null,
 };
 
@@ -161,7 +161,7 @@ async function poll() {
 
 // ---------- view ----------
 async function refresh() {
-  const [svg, info] = await Promise.all([fetch(`/api/render.svg?${q()}${S.light ? '' : '&light=0'}`).then(r => r.text()), api(`/api/classes?${q()}`)]);
+  const [svg, info] = await Promise.all([fetch(`/api/render.svg?${q()}${S.light ? '' : '&light=0'}${S.debug.size ? `&debug=${[...S.debug].join(',')}` : ''}`).then(r => r.text()), api(`/api/classes?${q()}`)]);
   if (!info.ok) return status(info.body?.error || 'render failed', true);
   S.info = info.body;
   const { width: W, height: H } = S.info.map;
@@ -1453,6 +1453,10 @@ $('#snap').onchange = e => {  // blur: keys go back to the map (arrows would cha
   S.snap = +e.target.value; e.target.blur(); try { localStorage.setItem('mapmaker.snap', e.target.value); } catch {}
 };
 $('#grid-toggle').onclick = () => { S.grid = !S.grid; drawOverlay(); };
+for (const cb of document.querySelectorAll('[data-debug]')) {
+  cb.onchange = () => { S.debug[cb.checked ? 'add' : 'delete'](cb.dataset.debug); refresh(); };
+}
+document.addEventListener('click', e => { if (!e.target.closest('#debug-menu')) $('#debug-menu').open = false; });
 $('#light-toggle').onclick = e => { S.light = !S.light; e.target.classList.toggle('active', S.light); refresh(); };
 $('#add-layer').onclick = () => {
   const name = prompt('Layer name', 'New layer');

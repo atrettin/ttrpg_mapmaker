@@ -23,6 +23,13 @@ body {
   color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status.error { color: var(--danger); }
 .group { display: flex; gap: 2px; align-items: center; }
+.menu { position: relative; }
+.menu > summary { list-style: none; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu[open] > summary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.menu-items { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; display: flex; flex-direction: column;
+  gap: 4px; padding: 6px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px;
+  white-space: nowrap; box-shadow: 0 4px 12px rgb(0 0 0 / 0.3); }
 button, .button, select, input { font: inherit; color: inherit; }
 button, .button { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px;
   cursor: pointer; text-decoration: none; }

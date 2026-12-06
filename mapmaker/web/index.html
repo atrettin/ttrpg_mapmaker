@@ -30,6 +30,12 @@
     <select id="snap" title="Snap interval for drawing, placing and dragging (Alt = free)"><option value="1">snap 1</option><option value="0.5">snap 1/2</option><option value="0.25">snap 1/4</option><option value="0.125">snap 1/8</option><option value="0">snap off</option></select>
     <button id="light-toggle" class="active" title="Lights and shadows (they show where some ambient &lt; 1: on the map, a room, a hole, a line or the background)">Light</button>
   </div>
+  <details class="menu" id="debug-menu">
+    <summary class="button" title="Debug overlays (GUI only, not saved to the map)">Debug</summary>
+    <div class="menu-items">
+      <label title="Each light's radius (yellow), primary rays (orange), bounce sources (magenta dots) with their rays (cyan) and reach (dashed magenta)"><input type="checkbox" data-debug="rays"> Show light rays</label>
+    </div>
+  </details>
   <label class="group" title="Zoom (Cmd/Ctrl+wheel or pinch)">zoom
     <input type="range" id="zoom" min="-3.32" max="3" step="0.01">
     <button id="zoom-pct" title="Fit map to window (0)">100%</button>

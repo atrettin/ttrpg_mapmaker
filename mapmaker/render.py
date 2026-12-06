@@ -471,10 +471,17 @@ def _pattern(pid, mat, kind, href) -> str:
 
 
 def render_svg(
-    m: Map, href, editor: bool = False, grid: bool = False, lighting: bool = True, shadows: bool = True
+    m: Map,
+    href,
+    editor: bool = False,
+    grid: bool = False,
+    lighting: bool = True,
+    shadows: bool = True,
+    debug: frozenset[str] = frozenset(),
 ) -> str:
     """href(path) -> URL used in <image>. editor=True adds data-idx hooks and shows invisible things.
     lighting=False skips the darkness/light pass (it only runs when some ambient < 1); shadows=False the drop shadows.
+    debug: GUI debug overlays to draw ("rays": light radii, primary and bounce rays).
     """
     out = []
     w, h = m.width, m.height
@@ -670,6 +677,10 @@ def render_svg(
         from .lighting import lighting_svg  # late import: lighting imports render
 
         out += lighting_svg(m)
+    if "rays" in debug:
+        from .lighting import debug_rays_svg
+
+        out += debug_rays_svg(m)
     out += labels
     if grid:
         out.append(grid_svg(w, h))

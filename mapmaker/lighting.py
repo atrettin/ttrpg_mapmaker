@@ -71,20 +71,29 @@ def visibility(origin, segments, radius):
     return [tuple(p) for p in (origin + t[:, None] * d).tolist()]
 
 
-def bounce_region(origin, segments, radius, poly, points=16, reach=0.6):
-    """Where a light's one-bounce fill reaches: the union of what `points` points on the walls it hits (spread by
-    angle, nudged off the wall) see, within `radius * reach`, clipped to the light's disc."""
+def bounce_sources(origin, radius, poly, points=16):
+    """The wall points a light's one-bounce fill comes from: up to `points` of its rays' wall hits (spread by index
+    over the hits, sorted by angle), each nudged off the wall toward the light."""
     o = np.asarray(origin, float)
     pts = np.asarray(poly, float).reshape(-1, 2)
     hit = np.flatnonzero(np.hypot(*(pts - o).T) < radius * (1 - 1e-6))
-    if not len(hit) or points < 1 or reach <= 0:
-        return shapely.Polygon()
-    parts = []
+    if not len(hit) or points < 1:
+        return []
+    out = []
     for p in pts[hit[np.linspace(0, len(hit) - 1, min(points, len(hit))).round().astype(int)]]:
         d = np.hypot(*(o - p))
-        p = p + (o - p) / max(d, 1e-9) * min(BOUNCE_PULL, d)
-        # buffer(0) repairs the rare self-touching ray polygon, which would make the union raise
-        parts.append(shapely.Polygon(visibility(tuple(p), segments, radius * reach)).buffer(0))
+        out.append(tuple(p + (o - p) / max(d, 1e-9) * min(BOUNCE_PULL, d)))
+    return out
+
+
+def bounce_region(origin, segments, radius, poly, points=16, reach=0.6):
+    """Where a light's one-bounce fill reaches: the union of what its bounce_sources see within `radius * reach`,
+    clipped to the light's disc."""
+    srcs = bounce_sources(origin, radius, poly, points) if reach > 0 else []
+    if not srcs:
+        return shapely.Polygon()
+    # buffer(0) repairs the rare self-touching ray polygon, which would make the union raise
+    parts = [shapely.Polygon(visibility(p, segments, radius * reach)).buffer(0) for p in srcs]
     return shapely.union_all(parts).intersection(shapely.Point(origin).buffer(radius))
 
 
@@ -292,6 +301,45 @@ def ao_use(n: int, region) -> str:
     )
 
 
+def light_geometry(m: Map):
+    """(obj, radius, color, intensity, origin, occluder segments, visibility polygon) for every light."""
+    every = occluders(m)  # once: smoothing the walls is the slow part; only a blocks_sight light needs its own list
+    for o, radius, color, power in lights(m):
+        k = m.classes.get(o.cls)
+        segs = occluders(m, skip=o) if k and k.blocks_sight else every
+        origin = light_origin(m, (o.x, o.y), segs)
+        yield o, radius, color, power, origin, segs, visibility(origin, segs, radius)
+
+
+DEBUG_COLORS = {"radius": "#ffd400", "ray": "#ff7a00", "bounce": "#00c8ff", "reach": "#ff3cf0"}
+
+
+def debug_rays_svg(m: Map) -> list[str]:
+    """GUI debug overlay: each light's radius (circle), its primary rays, its bounce sources (dots) with their rays
+    and reach circles. Stroke widths are in cells (resvg ignores non-scaling strokes)."""
+    c = DEBUG_COLORS
+    out = ['<g id="debug-rays" pointer-events="none" fill="none">']
+    line = lambda a, b, col: (
+        f'<line x1="{_f(a[0])}" y1="{_f(a[1])}" x2="{_f(b[0])}" y2="{_f(b[1])}" stroke="{col}" '
+        f'stroke-width="0.01"/>'
+    )
+    circle = lambda p, r, col, dash="": (
+        f'<circle cx="{_f(p[0])}" cy="{_f(p[1])}" r="{_f(r)}" stroke="{col}" stroke-width="0.025"{dash}/>'
+    )
+    for _o, radius, _color, _power, origin, segs, poly in light_geometry(m):
+        out.append(f'<g opacity="0.6">{"".join(line(origin, p, c["ray"]) for p in poly)}</g>')
+        out.append(circle(origin, radius, c["radius"]))
+        reach = radius * m.bounce_reach
+        srcs = bounce_sources(origin, radius, poly, m.bounce_points) if m.bounce and reach > 0 else []
+        for p in srcs:
+            rays = "".join(line(p, q, c["bounce"]) for q in visibility(p, segs, reach))
+            out.append(f'<g opacity="0.5">{rays}</g>')
+            out.append(circle(p, reach, c["reach"], ' stroke-dasharray="0.1 0.075"'))
+            out.append(f'<circle cx="{_f(p[0])}" cy="{_f(p[1])}" r="0.06" fill="{c["reach"]}"/>')
+    out.append("</g>")
+    return out
+
+
 def lighting_svg(m: Map) -> list[str]:
     """Darkness over the whole map, as opaque as 1-ambient in each region (a mask of white at that opacity), cut
     away by each light's falloff inside its visibility polygon, then a faint glow of the light's colour in the same
@@ -300,13 +348,8 @@ def lighting_svg(m: Map) -> list[str]:
     same width everywhere, not wider with distance from the occluder."""
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
-    every = occluders(m)  # once: smoothing the walls is the slow part; only a blocks_sight light needs its own list
-    for i, (o, radius, color, power) in enumerate(lights(m)):
+    for i, (o, radius, color, power, origin, segs, poly) in enumerate(light_geometry(m)):
         color = escape(color)
-        k = m.classes.get(o.cls)
-        segs = occluders(m, skip=o) if k and k.blocks_sight else every
-        origin = light_origin(m, (o.x, o.y), segs)
-        poly = visibility(origin, segs, radius)
         c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'
         bounce = bounce_region(origin, segs, radius, poly, m.bounce_points, m.bounce_reach) if m.bounce else None
         defs.append(

@@ -1008,3 +1008,12 @@ def test_layer_light_visible(tmp_path):
         edit(mp, base + attrs, base)
     edit(mp, base, base + ' light_visible="maybe"')
     assert load(mp)[1].errors
+
+
+def test_debug_rays_overlay(tmp_path):
+    m, _ = load(copy_example(tmp_path))
+    assert 'id="debug-rays"' not in render_svg(m, str)
+    svg = render_svg(m, str, debug=frozenset({"rays"}))
+    assert 'id="debug-rays"' in svg and "#00c8ff" in svg  # bounce rays drawn
+    m.bounce = 0
+    assert "#00c8ff" not in render_svg(m, str, debug=frozenset({"rays"}))  # no bounce, no bounce rays
