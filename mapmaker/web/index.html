@@ -108,6 +108,21 @@
         <div class="row" title="Soft shadow where floors meet walls (0 = off)">
           Ambient occlusion <input type="range" id="map-ao" min="0" max="1" step="0.05"> <output id="map-ao-val"></output>
         </div>
+        <div class="row" title="How blurred shadow edges are (blur radius in cells; 0 = sharp)">
+          Shadow softness <input type="range" id="map-shadow_soft" min="0" max="0.2" step="0.01"> <output id="map-shadow_soft-val"></output>
+        </div>
+        <div class="row" title="Strength of the fill light that walls reflect into shadows, relative to the direct light (0 = off)">
+          Bounce light <input type="range" id="map-bounce" min="0" max="1" step="0.05"> <output id="map-bounce-val"></output>
+        </div>
+        <div class="row" title="How many points on the lit walls act as secondary lights (more = smoother fill, slower render)">
+          Bounce points <input type="range" id="map-bounce_points" min="0" max="32" step="1"> <output id="map-bounce_points-val"></output>
+        </div>
+        <div class="row" title="How far each bounce point lights, as a fraction of the light's radius">
+          Bounce reach <input type="range" id="map-bounce_reach" min="0" max="1" step="0.05"> <output id="map-bounce_reach-val"></output>
+        </div>
+        <div class="row" title="How much more the bounce light is blurred than the direct shadows">
+          Bounce softness <input type="range" id="map-bounce_soft" min="1" max="5" step="0.25"> <output id="map-bounce_soft-val"></output>
+        </div>
       </div>
     </div>
     <input type="file" id="variant-files" accept="image/*" multiple hidden>

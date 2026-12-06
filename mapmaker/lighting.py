@@ -18,12 +18,8 @@ ARC_RAYS = 96  # rays around the full circle, so the polygon reaches the radius 
 GLOW_OPACITY = 0.35
 AO_WIDTH = 0.3  # stroke width (cells) of the dark source along every occluder
 AO_SPREAD = 0.4  # blur sigma (cells): how far the darkening reaches into the floor
-SOFT = 0.6  # shadow edge blur sigma (cells); one blur over all lights' cuts, not one per light (resvg cost)
-BOUNCE = 0.3  # strength of the fill light inside shadows, relative to the direct light
-BOUNCE_POINTS = 6  # wall points that act as secondary lights
-BOUNCE_REACH = 0.6  # their reach, as a fraction of the light's radius
-BOUNCE_PULL = 0.05  # how far each is pulled off its wall toward the light (cells)
-BOUNCE_SOFT = 2  # the fill light's edge blur, in multiples of SOFT
+BOUNCE_PULL = 0.05  # how far each bounce point is pulled off its wall toward the light (cells)
+# the other knobs (shadow_soft, bounce, bounce_points, bounce_reach, bounce_soft) are <map> attributes
 
 
 def light_origin(m: Map, p, segments):
@@ -75,20 +71,20 @@ def visibility(origin, segments, radius):
     return [tuple(p) for p in (origin + t[:, None] * d).tolist()]
 
 
-def bounce_region(origin, segments, radius, poly):
-    """Where a light's one-bounce fill reaches: the union of what a few points on the walls it hits (spread by angle,
-    nudged off the wall) see, within `radius * BOUNCE_REACH`, clipped to the light's disc."""
+def bounce_region(origin, segments, radius, poly, points=16, reach=0.6):
+    """Where a light's one-bounce fill reaches: the union of what `points` points on the walls it hits (spread by
+    angle, nudged off the wall) see, within `radius * reach`, clipped to the light's disc."""
     o = np.asarray(origin, float)
     pts = np.asarray(poly, float).reshape(-1, 2)
     hit = np.flatnonzero(np.hypot(*(pts - o).T) < radius * (1 - 1e-6))
-    if not len(hit):
+    if not len(hit) or points < 1 or reach <= 0:
         return shapely.Polygon()
     parts = []
-    for p in pts[hit[np.linspace(0, len(hit) - 1, min(BOUNCE_POINTS, len(hit))).round().astype(int)]]:
+    for p in pts[hit[np.linspace(0, len(hit) - 1, min(points, len(hit))).round().astype(int)]]:
         d = np.hypot(*(o - p))
         p = p + (o - p) / max(d, 1e-9) * min(BOUNCE_PULL, d)
         # buffer(0) repairs the rare self-touching ray polygon, which would make the union raise
-        parts.append(shapely.Polygon(visibility(tuple(p), segments, radius * BOUNCE_REACH)).buffer(0))
+        parts.append(shapely.Polygon(visibility(tuple(p), segments, radius * reach)).buffer(0))
     return shapely.union_all(parts).intersection(shapely.Point(origin).buffer(radius))
 
 
@@ -312,7 +308,7 @@ def lighting_svg(m: Map) -> list[str]:
         origin = light_origin(m, (o.x, o.y), segs)
         poly = visibility(origin, segs, radius)
         c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'
-        bounce = bounce_region(origin, segs, radius, poly)
+        bounce = bounce_region(origin, segs, radius, poly, m.bounce_points, m.bounce_reach) if m.bounce else None
         defs.append(
             f'<clipPath id="lc{i}"><polygon points="{_pts(poly)}"/></clipPath>'
             f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>'
@@ -325,16 +321,16 @@ def lighting_svg(m: Map) -> list[str]:
         cut = f' fill-opacity="{_f(min(1, power))}"' if power != 1 else ""  # intensity > 1 only brightens the glow
         cuts.append(f'<circle {c} fill="url(#lg{i})"{cut} clip-path="url(#lc{i})"/>')
         glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
-        if not bounce.is_empty:
+        if bounce is not None and not bounce.is_empty:
             rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(bounce))
             defs.append(f'<clipPath id="lb{i}"><path d="{rings}" clip-rule="evenodd"/></clipPath>')
             bounces.append(
-                f'<circle {c} fill="url(#lg{i})" fill-opacity="{_f(BOUNCE * min(1, power))}" clip-path="url(#lb{i})"/>'
+                f'<circle {c} fill="url(#lg{i})" fill-opacity="{_f(m.bounce * min(1, power))}" clip-path="url(#lb{i})"/>'
             )
     region = f'filterUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"'
     defs.append(
-        f'<filter id="lsoft" {region}><feGaussianBlur stdDeviation="{_f(SOFT)}"/></filter>'
-        f'<filter id="lsoftb" {region}><feGaussianBlur stdDeviation="{_f(SOFT * BOUNCE_SOFT)}"/></filter>'
+        f'<filter id="lsoft" {region}><feGaussianBlur stdDeviation="{_f(m.shadow_soft)}"/></filter>'
+        f'<filter id="lsoftb" {region}><feGaussianBlur stdDeviation="{_f(m.shadow_soft * m.bounce_soft)}"/></filter>'
     )
     lit = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(lit_geometry(m)))
     floors = f'<path d="{lit}" clip-rule="evenodd"/>' if lit else ""

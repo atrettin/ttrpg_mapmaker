@@ -6,7 +6,7 @@ const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 const BASE = 40; // screen px per cell at zoom 1
 
-const MAP_SLIDERS = [['ambient', '1'], ['ao', '0']];  // <map> attributes in the Lighting section, with defaults
+const MAP_SLIDERS = [['ambient', '1'], ['ao', '0'], ['shadow_soft', '0.05'], ['bounce', '0.3'], ['bounce_points', '16'], ['bounce_reach', '0.6'], ['bounce_soft', '2']];  // <map> attributes in the Lighting section, with defaults
 const S = {
   mapPath: null, maps: [], docs: {}, info: null,  // mapPath: the open map, relative to the project folder
   tool: 'select', sel: null,            // sel = {idx, edge}: element idx in the map file; edge i of it, if picked
@@ -469,7 +469,7 @@ function renderPanels() {
   $('#map-ppc').placeholder = '70';  // the model's default
   for (const [a, d] of MAP_SLIDERS) {
     $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
-    $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(2);
+    $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(a === 'bounce_points' ? 0 : 2);
   }
   if (kept !== null) fa.value = kept;
 
@@ -1485,7 +1485,7 @@ for (const a of ['width', 'height', 'ppc']) {
   };
 }
 for (const [a, d] of MAP_SLIDERS) {  // the default value removes the attribute
-  $(`#map-${a}`).oninput = e => { $(`#map-${a}-val`).value = (+e.target.value).toFixed(2); };
+  $(`#map-${a}`).oninput = e => { $(`#map-${a}-val`).value = (+e.target.value).toFixed(a === 'bounce_points' ? 0 : 2); };
   $(`#map-${a}`).onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { [a]: +e.target.value === +d ? null : e.target.value }));
 }
 

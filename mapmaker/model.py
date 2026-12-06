@@ -299,6 +299,11 @@ class Map:
     background_material: str | None = None
     background_lit: bool = False  # the background is ground (a yard, a street): light falls on it
     ao: float = 0.0  # ambient occlusion strength; 0 = off
+    shadow_soft: float = 0.05  # shadow edge blur sigma (cells)
+    bounce: float = 0.3  # one-bounce fill light strength inside shadows, relative to the direct light
+    bounce_points: int = 16  # wall points that act as secondary lights
+    bounce_reach: float = 0.6  # their reach, as a fraction of the light's radius
+    bounce_soft: float = 2.0  # the fill light's edge blur, in multiples of shadow_soft
     background_ambient: float = 1.0  # light level outside the rooms (the map's unless set)
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
@@ -616,10 +621,19 @@ def load(path: str | Path) -> tuple[Map, Report]:
         return v
 
     m.ambient = ambient(root, 1.0)
-    m.ao = ctx.num(root, "ao", 0.0)
-    if not 0 <= m.ao <= 1:
-        ctx.err(root, f"'ao' must be between 0 and 1, got {root.get('ao')!r}")
-        m.ao = 0.0
+    for a, lo, hi in [
+        ("ao", 0, 1),
+        ("shadow_soft", 0, 0.2),
+        ("bounce", 0, 1),
+        ("bounce_points", 0, 32),
+        ("bounce_reach", 0, 1),
+        ("bounce_soft", 1, 5),
+    ]:
+        v = ctx.num(root, a, getattr(m, a))
+        if lo <= v <= hi:
+            setattr(m, a, type(getattr(m, a))(v))
+        else:
+            ctx.err(root, f"'{a}' must be between {lo} and {hi}, got {root.get(a)!r}")
     m.background_ambient = m.ambient  # no <background>: the map's
     idx = _element_index(root)
 

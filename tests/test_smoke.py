@@ -359,6 +359,28 @@ def test_bounce_fills_shadow_but_not_other_rooms():
     assert not Polygon(poly).contains(Point(17, 5)) and not fill.contains(Point(17, 5))  # next room: neither
 
 
+def test_lighting_knobs(tmp_path):
+    from mapmaker.lighting import lighting_svg
+
+    mp = copy_example(tmp_path)
+    m, r = load(mp)
+    assert r.errors == [] and (m.shadow_soft, m.bounce_points) == (0.05, 16)  # defaults
+    knobs = 'shadow_soft="0.1" bounce="0.5" bounce_points="3" bounce_reach="0.4" bounce_soft="3"'
+    edit(mp, "<map ", f"<map {knobs} ")
+    m, r = load(mp)
+    assert r.errors == [] and (m.bounce, m.bounce_points, m.bounce_reach) == (0.5, 3, 0.4)
+    svg = "".join(lighting_svg(m))
+    assert 'stdDeviation="0.1"' in svg and 'stdDeviation="0.3"' in svg  # direct blur, bounce blur = 3x
+    assert 'clipPath id="lb0"' in svg
+    edit(mp, 'bounce="0.5"', 'bounce="0"')
+    m, _ = load(mp)
+    assert 'clipPath id="lb0"' not in "".join(lighting_svg(m))  # no bounce: no fill clip
+    edit(mp, 'shadow_soft="0.1"', 'shadow_soft="0.5"')
+    edit(mp, 'bounce_points="3"', 'bounce_points="33"')
+    _, r = load(mp)
+    assert sorted(e.split("'")[1] for e in r.errors) == ["bounce_points", "shadow_soft"]  # out of range
+
+
 def test_ambient_per_room_and_background(tmp_path):
     from mapmaker.lighting import ambient_regions
 
