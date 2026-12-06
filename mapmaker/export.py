@@ -57,7 +57,7 @@ def to_dd2vtt(m: Map) -> dict:
                 obj_los.append([xy(p) for p in outline])
     lights = [
         {"position": xy((o.x, o.y)), "range": r, "intensity": i, "color": "ff" + c.lstrip("#").lower(), "shadows": True}
-        for o, r, c, i in light_sources(m)
+        for o, r, c, i, _size in light_sources(m)
     ]
     return {
         "format": 0.3,

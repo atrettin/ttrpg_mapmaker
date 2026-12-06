@@ -412,21 +412,24 @@ def test_lighting_knobs(tmp_path):
 
     mp = copy_example(tmp_path)
     m, r = load(mp)
-    assert r.errors == [] and (m.shadow_soft, m.bounce_points) == (0.05, 16)  # defaults
-    knobs = 'shadow_soft="0.1" bounce="0.5" bounce_points="3" bounce_reach="0.4"'
+    assert r.errors == [] and (m.shadow_soft, m.bounce_points, m.light_samples) == (0.01, 16, 3)  # defaults
+    knobs = 'shadow_soft="0.03" bounce="0.5" bounce_points="3" bounce_reach="0.4" export_bounce_points="5"'
     edit(mp, "<map ", f"<map {knobs} ")
     m, r = load(mp)
     assert r.errors == [] and (m.bounce, m.bounce_points, m.bounce_reach) == (0.5, 3, 0.4)
     svg = "".join(lighting_svg(m))
-    assert 'stdDeviation="0.1"' in svg and "lsoftb" not in svg  # one blur, the bounce shares it
-    assert 'clipPath id="lb0_0"' in svg
+    assert 'stdDeviation="0.03"' in svg and "lsoftb" not in svg  # one blur, the bounce shares it
+    assert 'clipPath id="lb0_2"' in svg and 'clipPath id="lb0_3"' not in svg  # the preview's 3 bounce points
+    assert 'clipPath id="lb0_4"' in "".join(lighting_svg(m, export=True))  # export: its own 5
     edit(mp, 'bounce="0.5"', 'bounce="0"')
     m, _ = load(mp)
     assert 'clipPath id="lb0_0"' not in "".join(lighting_svg(m))  # no bounce: no fill clip
-    edit(mp, 'shadow_soft="0.1"', 'shadow_soft="0.5"')
-    edit(mp, 'bounce_points="3"', 'bounce_points="33"')
+    edit(mp, 'shadow_soft="0.03"', 'shadow_soft="0.06"')
+    edit(mp, 'bounce_points="3"', 'bounce_points="17"')
+    edit(mp, 'export_bounce_points="5"', 'export_bounce_points="65" light_samples="6" export_light_samples="17"')
     _, r = load(mp)
-    assert sorted(e.split("'")[1] for e in r.errors) == ["bounce_points", "shadow_soft"]  # out of range
+    bad = ["bounce_points", "export_bounce_points", "export_light_samples", "light_samples", "shadow_soft"]
+    assert sorted(e.split("'")[1] for e in r.errors) == bad  # out of range
 
 
 def test_ambient_per_room_and_background(tmp_path):
@@ -1007,19 +1010,19 @@ def test_light_overrides(tmp_path):
 
     mp = copy_example(tmp_path)
     m, _ = load(mp)
-    (o, *_, power), n = lights(m)[0], len(lights(m))
+    (o, _r, _c, power, _s), n = lights(m)[0], len(lights(m))
     assert power == 1 and len(to_dd2vtt(m)["lights"]) == n
     assert not re.search(
-        r'url\(#lg\d+\)" fill-opacity="[^"]*" clip-path="url\(#lc', "".join(lighting_svg(m))
+        r'url\(#lg\d+\)" fill-opacity="[^"]*" mask="url\(#lc', "".join(lighting_svg(m))
     )  # intensity 1: the cut as before
     lib = mp.parent / "library.xml"
     lib.write_text(re.sub(r"<light ", '<light intensity="0.5" ', lib.read_text(), count=1))
     assert 0.5 in [x[3] for x in lights(load(mp)[0])]  # a class's own intensity is read
     mid = f'<obj class="{o.cls}" x="{o.x:g}" y="{o.y:g}"'
     assert mid in mp.read_text()
-    edit(mp, mid, mid + ' light_radius="9" light_color="#112233" light_intensity="0.5"')
+    edit(mp, mid, mid + ' light_radius="9" light_color="#112233" light_intensity="0.5" light_size="1"')
     m, r = load(mp)
-    assert r.errors == [] and lights(m)[0][1:] == (9, "#112233", 0.5)  # the instance wins over the class
+    assert r.errors == [] and lights(m)[0][1:] == (9, "#112233", 0.5, 1)  # the instance wins over the class
     assert to_dd2vtt(m)["lights"][0]["intensity"] == 0.5 and "fill-opacity" in lighting_svg(m)[0]
     edit(mp, 'light_radius="9"', 'light="false"')
     m, r = load(mp)
@@ -1065,3 +1068,37 @@ def test_debug_rays_overlay(tmp_path):
     assert 'id="debug-rays"' in svg and "#00c8ff" in svg  # bounce rays drawn
     m.bounce = 0
     assert "#00c8ff" not in render_svg(m, str, debug=frozenset({"rays"}))  # no bounce, no bounce rays
+
+
+def test_lit_levels_count_how_many_samples_see_a_point():
+    from mapmaker.lighting import lit_levels
+
+    sq = lambda x: [(x, 0), (x + 2, 0), (x + 2, 2), (x, 2)]
+    one, two, three = lit_levels([sq(0), sq(1), sq(1.5)])
+    assert [round(g.area, 6) for g in (one, two, three)] == [7, 4, 1]  # x in 0-3.5, 1-3, 1.5-2; all 2 high
+
+
+def test_light_size_per_light(tmp_path):
+    from mapmaker.lighting import debug_rays_svg, light_samples
+    from mapmaker.model import effective_light
+
+    mp = copy_example(tmp_path)
+    lib = mp.parent / "library.xml"
+    edit(lib, '<light radius="4" color="#ffcc88"', '<light radius="4" color="#ffcc88" size="0.8"')
+    m, r = load(mp)
+    assert r.errors == [] and (m.classes["lamp"].light or ())[3:] == (0.8,)
+    assert (m.classes["torch"].light or ())[3:] == (0.3,)  # the default
+    lamp = next(o for lay in m.layers for o in lay.items if getattr(o, "cls", None) == "lamp")
+    assert (effective_light(m, lamp) or ())[3:] == (0.8,)
+    lamp.light["light_size"] = 0  # an instance's light_size overrides the class's
+    assert (effective_light(m, lamp) or ())[3:] == (0,)
+    assert "#5aff7d" in "".join(debug_rays_svg(m))  # the debug overlay draws the sizes and samples
+
+    rect = [((0, 0), (10, 0)), ((10, 0), (10, 10)), ((10, 10), (0, 10)), ((0, 10), (0, 0))]
+    assert light_samples((5, 5), rect, 0, 8) == [(5, 5)]  # a point light: one sample
+    pts = light_samples((0.05, 5), rect, 1, 8)  # a light by the wall: no sample behind it
+    assert len(set(pts)) == 8 and all(p[0] > 0 and math.dist(p, (0.05, 5)) <= 0.5 for p in pts)
+
+    edit(lib, 'size="0.8"', 'size="3"')
+    _, r = load(mp)
+    assert any("'size' must be between 0 and 2" in e for e in r.errors)

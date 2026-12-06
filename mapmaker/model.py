@@ -38,7 +38,8 @@ SHADOW_DEFAULTS = {
 SHADOW_MAX = {"shadow_opacity": 1.0}  # the others only need to be >= 0 (angle: any finite number)
 SHADOW_ATTRS = ("shadow", *SHADOW_DEFAULTS)
 LIGHT_INTENSITY_MAX = 2.0
-LIGHT_ATTRS = ("light", "light_radius", "light_color", "light_intensity")
+LIGHT_SIZE, LIGHT_SIZE_MAX = 0.3, 2.0  # a light's diameter (cells): its penumbras; 0 = a point, hard shadows
+LIGHT_ATTRS = ("light", "light_radius", "light_color", "light_intensity", "light_size")
 OBJ_RESERVED = {"id", "class", "x", "y", "rot", "scale", "flip", "variant", "desc", "link", *SHADOW_ATTRS, *LIGHT_ATTRS}
 # Template for a new map (`mapmaker new`, and New map… in the GUI).
 NEW_MAP = """<map version="1" name="{name}" width="{width:g}" height="{height:g}" ppc="{ppc}">
@@ -142,7 +143,7 @@ class Klass:
     blocks_sight: bool
     shadow: bool
     shadow_style: dict  # SHADOW_DEFAULTS, overridden by the class's own attributes
-    light: tuple[float, str, float] | None  # (radius, color, intensity) of the <light> child
+    light: tuple[float, str, float, float] | None  # (radius, color, intensity, size) of the <light> child
     file: Path
     chain: list[str] = field(default_factory=list)
     manipulators: list[str] = field(default_factory=list)
@@ -299,10 +300,13 @@ class Map:
     background_material: str | None = None
     background_lit: bool = False  # the background is ground (a yard, a street): light falls on it
     ao: float = 0.0  # ambient occlusion strength; 0 = off
-    shadow_soft: float = 0.05  # shadow edge blur sigma (cells)
+    shadow_soft: float = 0.01  # shadow edge blur sigma (cells): hides the steps between light samples
     bounce: float = 0.3  # one-bounce fill light strength inside shadows, relative to the direct light
-    bounce_points: int = 16  # wall points that act as secondary lights
+    bounce_points: int = 16  # wall points that act as secondary lights (GUI preview)
     bounce_reach: float = 0.6  # their reach, as a fraction of the light's radius
+    light_samples: int = 3  # points spread over that disc, each casting its own shadows (GUI preview)
+    export_bounce_points: int = 32  # bounce_points in exported images
+    export_light_samples: int = 10  # light_samples in exported images
     background_ambient: float = 1.0  # light level outside the rooms (the map's unless set)
     materials: dict[str, Material] = field(default_factory=dict)
     classes: dict[str, Klass] = field(default_factory=dict)
@@ -394,10 +398,10 @@ class _Ctx:
             out[a] = v
         return out
 
-    def light(self, el, names=("radius", "color", "intensity")) -> dict:
-        """The light values `el` sets, keyed radius/color/intensity (`names` = their attribute names), checked."""
+    def light(self, el, names=("radius", "color", "intensity", "size")) -> dict:
+        """The light values `el` sets, keyed radius/color/intensity/size (`names` = their attribute names), checked."""
         out = {}
-        for key, a in zip(("radius", "color", "intensity"), names):
+        for key, a in zip(("radius", "color", "intensity", "size"), names):
             if a not in el.attrib:
                 continue
             v = el.get(a)
@@ -406,8 +410,9 @@ class _Ctx:
                 msg = "a colour like #ffd9a0"
             else:
                 v = self.num(el, a, 1.0)
-                ok = math.isfinite(v) and (0 < v if key == "radius" else 0 <= v <= LIGHT_INTENSITY_MAX)
-                msg = "a positive number" if key == "radius" else f"between 0 and {LIGHT_INTENSITY_MAX:g}"
+                hi = LIGHT_SIZE_MAX if key == "size" else LIGHT_INTENSITY_MAX
+                ok = math.isfinite(v) and (0 < v if key == "radius" else 0 <= v <= hi)
+                msg = "a positive number" if key == "radius" else f"between 0 and {hi:g}"
             if ok:
                 out[key] = v
             else:
@@ -537,7 +542,8 @@ def _parse_class(el, ctx: _Ctx):
             if "radius" not in c.attrib:
                 ctx.err(c, "missing attribute 'radius'")
             lv = ctx.light(c)
-            light = (lv["radius"], lv.get("color", "#ffffff"), lv.get("intensity", 1.0)) if "radius" in lv else None
+            c_, i_, s_ = lv.get("color", "#ffffff"), lv.get("intensity", 1.0), lv.get("size", LIGHT_SIZE)
+            light = (lv["radius"], c_, i_, s_) if "radius" in lv else None
         elif c.tag in ("param", "area", "line"):
             ctx.err(c, f"<{c.tag}> inside a class is not supported yet")
         else:
@@ -570,14 +576,13 @@ def obj_light(ctx, c, k) -> dict:
     return out
 
 
-def effective_light(m: Map, o: Obj) -> tuple[float, str, float] | None:
-    """(radius, color, intensity) of an object's light: the class's <light>, each value overridden by the instance's
+def effective_light(m: Map, o: Obj) -> tuple[float, str, float, float] | None:
+    """(radius, color, intensity, size) of an object's light: the class's <light>, each value overridden by the instance's
     light_* attributes; None if the class has none or the instance says light="false"."""
     k = m.classes.get(o.cls)
     if not k or not k.light or o.light.get("light") is False:
         return None
-    r, c, i = k.light
-    return o.light.get("light_radius", r), o.light.get("light_color", c), o.light.get("light_intensity", i)
+    return tuple(o.light.get("light_" + a, v) for a, v in zip(("radius", "color", "intensity", "size"), k.light))
 
 
 def _resolve_classes(m: Map, r: Report):
@@ -622,10 +627,13 @@ def load(path: str | Path) -> tuple[Map, Report]:
     m.ambient = ambient(root, 1.0)
     for a, lo, hi in [
         ("ao", 0, 1),
-        ("shadow_soft", 0, 0.2),
+        ("shadow_soft", 0, 0.05),
         ("bounce", 0, 1),
-        ("bounce_points", 0, 32),
+        ("bounce_points", 0, 16),
         ("bounce_reach", 0, 1),
+        ("light_samples", 1, 5),
+        ("export_bounce_points", 0, 64),
+        ("export_light_samples", 1, 16),
     ]:
         v = ctx.num(root, a, getattr(m, a))
         if lo <= v <= hi:
@@ -1025,7 +1033,7 @@ def classes_json(m: Map, url) -> dict:
                 "blocks_sight": k.blocks_sight,
                 "shadow": k.shadow,
                 **k.shadow_style,
-                "light": k.light and dict(zip(("radius", "color", "intensity"), k.light)),
+                "light": k.light and dict(zip(("radius", "color", "intensity", "size"), k.light)),
                 "sprites": [
                     {"x": s.x, "y": s.y, "w": s.w, "h": s.h, "variants": [url(v) for v in s.variants]}
                     for s in k.sprites

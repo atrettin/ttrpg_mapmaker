@@ -115,18 +115,30 @@
           Ambient occlusion <input type="range" id="map-ao" min="0" max="1" step="0.05"> <output id="map-ao-val"></output>
         </div>
         <div class="row" title="How blurred shadow edges are (blur radius in cells; 0 = sharp)">
-          Shadow softness <input type="range" id="map-shadow_soft" min="0" max="0.2" step="0.01"> <output id="map-shadow_soft-val"></output>
+          Shadow softness <input type="range" id="map-shadow_soft" min="0" max="0.05" step="0.005"> <output id="map-shadow_soft-val"></output>
         </div>
         <div class="row" title="Strength of the fill light that walls reflect into shadows, relative to the direct light (0 = off)">
           Bounce light <input type="range" id="map-bounce" min="0" max="1" step="0.05"> <output id="map-bounce-val"></output>
         </div>
         <div class="row" title="How many points on the lit walls act as secondary lights (more = smoother fill, slower render)">
-          Bounce points <input type="range" id="map-bounce_points" min="0" max="32" step="1"> <output id="map-bounce_points-val"></output>
+          Bounce points <input type="range" id="map-bounce_points" min="0" max="16" step="1"> <output id="map-bounce_points-val"></output>
         </div>
         <div class="row" title="How far each bounce point lights, as a fraction of the light's radius">
           Bounce reach <input type="range" id="map-bounce_reach" min="0" max="1" step="0.05"> <output id="map-bounce_reach-val"></output>
         </div>
-        <div class="row" title="How much more the bounce light is blurred than the direct shadows">
+        <div class="row" title="How many points spread over the light cast shadows (more = smoother penumbras, slower render)">
+          Light samples <input type="range" id="map-light_samples" min="1" max="5" step="1"> <output id="map-light_samples-val"></output>
+        </div>
+        <p class="hint">More light samples give smoother penumbras, but make the preview much slower.</p>
+      </div>
+      <h3>Lighting (export only)</h3>
+      <div id="lighting-export">
+        <p class="hint">Applied only when exporting the map to PNG; the preview uses the settings above.</p>
+        <div class="row" title="Bounce points in the exported image">
+          Bounce points <input type="range" id="map-export_bounce_points" min="0" max="64" step="1"> <output id="map-export_bounce_points-val"></output>
+        </div>
+        <div class="row" title="Light samples in the exported image">
+          Light samples <input type="range" id="map-export_light_samples" min="1" max="16" step="1"> <output id="map-export_light_samples-val"></output>
         </div>
       </div>
     </div>

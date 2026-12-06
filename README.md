@@ -93,13 +93,16 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
 - `ao` on the map adds ambient occlusion (0 = off) near walls; lines and areas are shaded too. `ao_side` on a room,
   hole or edge limits it to the outside or inside (e.g. a raised stage), or turns it off with `none`. On a
   `blocks_sight` line it takes `left` or `right`.
-- Shadow softness and the bounce fill light (walls re-lighting the shadows) are tuned on the map: `shadow_soft`,
-  `bounce`, `bounce_points`, `bounce_reach` (sliders in the map's Lighting section).
-- **Debug → Show light rays** (top bar, GUI only, not saved) draws each light's radius (yellow), its rays (orange),
+- Soft shadows come from each light's size: shadows are cast from several points spread over it, so penumbras widen
+  away from the wall. That, a light blur and the bounce fill light (walls re-lighting the shadows) are tuned on the
+  map: `shadow_soft`, `bounce`, `bounce_points`, `bounce_reach`, `light_samples` (sliders in the map's Lighting
+  section). The preview keeps the counts low; PNG export uses `export_bounce_points` and `export_light_samples`
+  (Lighting (export only) section).
+- **Debug → Show light rays** (top bar, GUI only, not saved) draws each light's radius (yellow), its size and shadow samples (green), its rays (orange),
   the bounce points (magenta dots) with their rays (cyan) and reach (dashed magenta).
-- **Light sources:** a class's Light section makes it a light (a `<light>` child) with a radius, colour and intensity
-  (0–2, exported as the `.dd2vtt` light intensity). An object can override these per instance (`light="false"`,
-  `light_radius`, `light_color`, `light_intensity`).
+- **Light sources:** a class's Light section makes it a light (a `<light>` child) with a radius, colour, intensity
+  (0–2, exported as the `.dd2vtt` light intensity) and size (diameter in cells, 0–2: wider penumbras). An object can
+  override these per instance (`light="false"`, `light_radius`, `light_color`, `light_intensity`, `light_size`).
 
 ### Multiple floors
 

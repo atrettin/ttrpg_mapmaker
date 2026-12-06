@@ -78,7 +78,7 @@ Library definitions:
   <!-- Drop shadow (default: on when blocks_movement): shadow="true|false", shadow_opacity 0-1 (0.5), shadow_blur
        cells (0.06), shadow_distance cells (0.085), shadow_angle degrees (45 = down-right, 90 = down). An <obj> may
        set any of these too and wins over its class. Not in the .dd2vtt image. -->
-  <light radius="4" color="#ffcc88" intensity="1"/>   <!-- optional (color white, intensity 0-2 default 1); lights the render when ambient < 1, exported to .dd2vtt -->
+  <light radius="4" color="#ffcc88" intensity="1" size="0.3"/>   <!-- optional (color white, intensity 0-2 default 1, size = diameter in cells 0-2 default 0.3: bigger = wider penumbras); lights the render when ambient < 1, exported to .dd2vtt -->
   <prop key="material">velvet</prop>                  <!-- free-form notes -->
 </class>
 ```
@@ -144,7 +144,7 @@ Library definitions:
   curtain) cast shadows; openings let light through; an object
   never shadows its own light. Light falls on room floors and on every `<area>` and `<line>` (a bridge over an
   abyss, a path outside). The background stays at ambient unless it is ground: `<background lit="true">` (a
-  street, a yard: lanterns outside a building); abyss holes (`wall=""`) stay dark either way, while a walled hole on lit ground is outdoors (an inner courtyard: lit, at the background's `ambient`). Shadows have soft edges and a weak fill light bounced off nearby walls, so they are never fully black. Tune them on `<map>`: `shadow_soft` (edge blur in cells, 0–0.2, default 0.05), `bounce` (fill strength, 0–1, default 0.3, 0 = off), `bounce_points` (wall points that re-light, 0–32, default 16) and `bounce_reach` (their reach as a fraction of the light's radius, 0–1, default 0.6). A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
+  street, a yard: lanterns outside a building); abyss holes (`wall=""`) stay dark either way, while a walled hole on lit ground is outdoors (an inner courtyard: lit, at the background's `ambient`). Shadows have soft edges (penumbras from the light's `size`, widening away from the wall) and a weak fill light bounced off nearby walls, so they are never fully black. Tune them on `<map>`: `shadow_soft` (extra edge blur in cells, 0–0.05, default 0.01), `bounce` (fill strength, 0–1, default 0.3, 0 = off), `bounce_points` (wall points that re-light, 0–16, default 16), `bounce_reach` (their reach as a fraction of the light's radius, 0–1, default 0.6) and `light_samples` (points over each light that cast shadows, 1–5, default 3). Those two counts are for the GUI preview; PNG export uses `export_bounce_points` (0–64, default 32) and `export_light_samples` (1–16, default 10). A torch is a class with a sprite and a light. The `.dd2vtt` image stays unlit (the
   VTT lights it from the exported lights and the map's ambient; per-room, hole, line and background levels are not exported).
   `ambient` on a `<hole>` sets the light level of the hole's area (default: the room's; a stair well down into a
   cellar: `<hole ambient="0.3">`), and everything drawn over the hole gets that level too (stairs, a bridge: the
@@ -168,7 +168,7 @@ Library definitions:
   objects outside rooms, so verify layouts by reasoning over coordinates (sprite size = footprint).
 - Any element may have an `id`. On `<obj>` everything except `class`, `x`, `y` is optional (`rot` defaults to 0).
 - Writing the whole file is fine; the GUI reloads after any change and recovers on its next poll if it caught a half-written file.
-- `<obj>` may override its class's light: `light="false"` turns this instance's light off, `light_radius` (> 0), `light_color` (`#rrggbb`), `light_intensity` (0-2). `light="true"` on a class without `<light>` is a `check` error (add the `<light>` to the class). Intensity scales the light's cut into the darkness (above 1 only brightens the glow) and is exported as the `.dd2vtt` light `intensity`.
+- `<obj>` may override its class's light: `light="false"` turns this instance's light off, `light_radius` (> 0), `light_color` (`#rrggbb`), `light_intensity` (0-2), `light_size` (0-2). `light="true"` on a class without `<light>` is a `check` error (add the `<light>` to the class). Intensity scales the light's cut into the darkness (above 1 only brightens the glow) and is exported as the `.dd2vtt` light `intensity`.
 - `<obj>` may override its class's drop shadow with `shadow`, `shadow_opacity`, `shadow_blur`, `shadow_distance`, `shadow_angle` (ranges: opacity 0-1, the rest >= 0; `check` errors otherwise).
 - `variant="N"` on an `<obj>` pins a specific variant (0-based). Optional: `scale`, `flip="true"` (mirror), `id`.
 - **Not supported yet** (check rejects them): `extends` other than `object`, `<param>`, `if=`, area/line inside a class,

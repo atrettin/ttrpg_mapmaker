@@ -6,7 +6,8 @@ const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 const BASE = 40; // screen px per cell at zoom 1
 
-const MAP_SLIDERS = [['ambient', '1'], ['ao', '0'], ['shadow_soft', '0.05'], ['bounce', '0.3'], ['bounce_points', '16'], ['bounce_reach', '0.6']];  // <map> attributes in the Lighting section, with defaults
+const MAP_SLIDERS = [['ambient', '1'], ['ao', '0'], ['shadow_soft', '0.01'], ['bounce', '0.3'], ['bounce_points', '16'], ['bounce_reach', '0.6'], ['light_samples', '3'], ['export_bounce_points', '32'], ['export_light_samples', '10']];  // <map> attributes in the Lighting sections, with defaults
+const DIGITS = { shadow_soft: 3, bounce_points: 0, light_samples: 0, export_bounce_points: 0, export_light_samples: 0 };
 const S = {
   mapPath: null, maps: [], docs: {}, info: null,  // mapPath: the open map, relative to the project folder
   tool: 'select', sel: null,            // sel = {idx, edge}: element idx in the map file; edge i of it, if picked
@@ -469,7 +470,7 @@ function renderPanels() {
   $('#map-ppc').placeholder = '70';  // the model's default
   for (const [a, d] of MAP_SLIDERS) {
     $(`#map-${a}`).value = doc.documentElement.getAttribute(a) ?? d;
-    $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(a === 'bounce_points' ? 0 : 2);
+    $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(DIGITS[a] ?? 2);
   }
   if (kept !== null) fa.value = kept;
 
@@ -584,6 +585,7 @@ const ATTRS = {
   light_radius: { type: 'num', min: 0.5, max: 15, step: 0.5, positive: true, label: 'radius (cells)' },
   light_color: { type: 'color', def: '#ffffff', label: 'color' },
   light_intensity: { type: 'num', min: 0, max: 2, step: 0.05, def: '1', label: 'intensity' },
+  light_size: { type: 'num', min: 0, max: 2, step: 0.05, def: '0.3', label: 'size (cells, wider penumbras)' },
   kind: { type: 'enum', options: ['door', 'opening'], def: 'door' },
   ao_side: { type: 'enum', def: 'both' },  // options depend on the element
   floor: { type: 'mat' }, material: { type: 'mat' }, wall: { type: 'mat' },
@@ -699,7 +701,7 @@ const setter = (loc, a) => v => editEl(S.mapPath, loc, e => { v === null ? e.rem
 
 // The Shadow section. get(a) -> the attribute's value or null; set(a) -> its onSet; inherited: for an object, the
 // class's values by attribute (they show greyed until overridden); otherwise `blocksMovement` is the default of `shadow`.
-const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity'];
+const LIGHT_ATTRS = ['light', 'light_radius', 'light_color', 'light_intensity', 'light_size'];
 const SHADOW_ATTRS = ['shadow', 'shadow_opacity', 'shadow_blur', 'shadow_distance', 'shadow_angle'];
 function shadowSection(box, get, set, inherited, blocksMovement, off) {
   sub(box, 'Shadow');
@@ -713,17 +715,17 @@ function shadowSection(box, get, set, inherited, blocksMovement, off) {
 }
 
 // The Light section. `has`: the class has a <light> (an object can only override one); get(a) -> the value of
-// light / light_radius / light_color / light_intensity or null; set(a) -> its onSet; inherited: for an object, the
-// class's light {radius, color, intensity} (greyed until overridden). A class sets its own <light> child instead
+// light / light_radius / light_color / light_intensity / light_size or null; set(a) -> its onSet; inherited: for an object, the
+// class's light {radius, color, intensity, size} (greyed until overridden). A class sets its own <light> child instead
 // (see renderClass), so its `light` checkbox adds or removes it.
-const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1' };
+const LIGHT_DEFAULT = { radius: '2', color: '#ffd9a0', intensity: '1', size: '0.3' };
 function lightSection(box, has, get, set, inherited, off) {
   sub(box, 'Light');
   const on = (get('light') ?? 'true') === 'true' && has;
   const o = inherited ? { inherit: has ? 'true' : 'false' } : {};
   if (off || (inherited && !has)) o.disabled = off || 'This class has no light: tick Light in the class inspector';
   control(box, 'light', get('light'), set('light'), o);
-  for (const a of ['light_radius', 'light_color', 'light_intensity']) {
+  for (const a of LIGHT_ATTRS.slice(1)) {
     const k = a.slice(6), d = (inherited?.[k] ?? LIGHT_DEFAULT[k]);
     const p = { inherit: String(d) };
     if (!on) p.disabled = 'Light is off';
@@ -1489,7 +1491,7 @@ for (const a of ['width', 'height', 'ppc']) {
   };
 }
 for (const [a, d] of MAP_SLIDERS) {  // the default value removes the attribute
-  $(`#map-${a}`).oninput = e => { $(`#map-${a}-val`).value = (+e.target.value).toFixed(a === 'bounce_points' ? 0 : 2); };
+  $(`#map-${a}`).oninput = e => { $(`#map-${a}-val`).value = (+e.target.value).toFixed(DIGITS[a] ?? 2); };
   $(`#map-${a}`).onchange = e => edit(S.mapPath, doc => setAttrs(doc.documentElement, { [a]: +e.target.value === +d ? null : e.target.value }));
 }
 

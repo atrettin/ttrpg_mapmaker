@@ -93,6 +93,34 @@ def bounce_sources(origin, radius, poly, points=16):
     return out
 
 
+def light_samples(origin, segments, size, n):
+    """`n` points spread evenly over a light's disc of diameter `size` (a Vogel spiral), each pulled back from any
+    wall between it and the light's centre, so a light on a wall stays on its own side."""
+    if size <= 0 or n <= 1:
+        return [origin]
+    walls, o = shapely.MultiLineString(segments), shapely.Point(origin)
+    out = []
+    for k in range(n):
+        r, a = size / 2 * math.sqrt((k + 0.5) / n), k * math.pi * (3 - math.sqrt(5))
+        p = (origin[0] + r * math.cos(a), origin[1] + r * math.sin(a))
+        hit = walls.intersection(shapely.LineString([origin, p]))
+        t = 1 if hit.is_empty else max(0, o.distance(hit) - 0.01) / r
+        out.append((origin[0] + (p[0] - origin[0]) * t, origin[1] + (p[1] - origin[1]) * t))
+    return out
+
+
+def lit_levels(polys):
+    """[seen by at least 1 of the polygons, by at least 2, ...]: nested regions, so a mask of them at opacities
+    1/n, 1/(n-1), ..., 1 adds up to exactly k/n where k of the n samples see a point."""
+    levels = []  # levels[k-1]: seen by at least k of the polygons so far
+    for p in (shapely.Polygon(q).buffer(0) for q in polys):
+        # with p added, at least k see it where at least k already did, or k-1 did and p does
+        levels = [lv.union(levels[k - 1].intersection(p) if k else p) for k, lv in enumerate(levels)] + [
+            levels[-1].intersection(p) if levels else p
+        ]
+    return levels
+
+
 def falloff(t):
     """The primary light's falloff at `t` = distance / radius, as its radial gradient draws it."""
     return float(np.interp(t, [0, 0.5, 1], [1, 0.7, 0]))
@@ -142,7 +170,7 @@ def occluders(m: Map, skip=None, one_sided=None):
 
 
 def lights(m: Map):
-    """(obj, radius, color, intensity) for every object with a light (not on layers whose light is off: a hidden
+    """(obj, radius, color, intensity, size) for every object with a light (not on layers whose light is off: a hidden
     layer's, unless it sets light_visible)."""
     return [
         (it, *lt)
@@ -317,21 +345,22 @@ def ao_use(n: int, region) -> str:
 
 
 def light_geometry(m: Map):
-    """(obj, radius, color, intensity, origin, occluder segments, visibility polygon) for every light."""
+    """(obj, radius, color, intensity, size, origin, occluder segments, visibility polygon) for every light."""
     every = occluders(m)  # once: smoothing the walls is the slow part; only a blocks_sight light needs its own list
-    for o, radius, color, power in lights(m):
+    for o, radius, color, power, size in lights(m):
         k = m.classes.get(o.cls)
         segs = occluders(m, skip=o) if k and k.blocks_sight else every
         origin = light_origin(m, (o.x, o.y), segs)
-        yield o, radius, color, power, origin, segs, visibility(origin, segs, radius)
+        yield o, radius, color, power, size, origin, segs, visibility(origin, segs, radius)
 
 
-DEBUG_COLORS = {"radius": "#ffd400", "ray": "#ff7a00", "bounce": "#00c8ff", "reach": "#ff3cf0"}
+DEBUG_COLORS = {"radius": "#ffd400", "ray": "#ff7a00", "bounce": "#00c8ff", "reach": "#ff3cf0", "size": "#5aff7d"}
 
 
 def debug_rays_svg(m: Map) -> list[str]:
-    """GUI debug overlay: each light's radius (circle), its primary rays, its bounce sources (dots) with their rays
-    and reach circles. Stroke widths are in cells (resvg ignores non-scaling strokes)."""
+    """GUI debug overlay: each light's radius and size (circles), its shadow samples (dots), its primary rays, its
+    bounce sources (dots) with their rays and reach circles. Stroke widths are in cells (resvg ignores non-scaling strokes).
+    """
     c = DEBUG_COLORS
     out = ['<g id="debug-rays" pointer-events="none" fill="none">']
     line = lambda a, b, col: (
@@ -341,9 +370,13 @@ def debug_rays_svg(m: Map) -> list[str]:
     circle = lambda p, r, col, dash="": (
         f'<circle cx="{_f(p[0])}" cy="{_f(p[1])}" r="{_f(r)}" stroke="{col}" stroke-width="0.025"{dash}/>'
     )
-    for _o, radius, _color, _power, origin, segs, poly in light_geometry(m):
+    for _o, radius, _color, _power, size, origin, segs, poly in light_geometry(m):
         out.append(f'<g opacity="0.6">{"".join(line(origin, p, c["ray"]) for p in poly)}</g>')
         out.append(circle(origin, radius, c["radius"]))
+        if size > 0:
+            out.append(circle(origin, size / 2, c["size"]))
+        for q in light_samples(origin, segs, size, m.light_samples):
+            out.append(f'<circle cx="{_f(q[0])}" cy="{_f(q[1])}" r="0.03" fill="{c["size"]}"/>')
         reach = radius * m.bounce_reach
         srcs = bounce_sources(origin, radius, poly, m.bounce_points) if m.bounce and reach > 0 else []
         for p in srcs:
@@ -355,21 +388,32 @@ def debug_rays_svg(m: Map) -> list[str]:
     return out
 
 
-def lighting_svg(m: Map) -> list[str]:
+def lighting_svg(m: Map, export: bool = False) -> list[str]:
     """Darkness over the whole map, as opaque as 1-ambient in each region (a mask of white at that opacity), cut
     away by each light's falloff inside its visibility polygon, then a faint glow of the light's colour in the same
     clip. A one-bounce fill cuts into the shadows: a faint glow from each bounce point, falling off with distance
     from that point, clipped to what it sees. All cuts (and glows) are blurred together, so shadow edges are soft:
     two blurs per map, not per light. shortcut: the penumbra is the
     same width everywhere, not wider with distance from the occluder."""
+    points, nsamples = (
+        (m.export_bounce_points, m.export_light_samples) if export else (m.bounce_points, m.light_samples)
+    )
     w, h = _f(m.width), _f(m.height)
     defs, cuts, bounces, glows = [], [], [], []
-    for i, (o, radius, color, power, origin, segs, poly) in enumerate(light_geometry(m)):
+    for i, (o, radius, color, power, size, origin, segs, poly) in enumerate(light_geometry(m)):
         color = escape(color)
         c = f'cx="{_f(o.x)}" cy="{_f(o.y)}" r="{_f(radius)}"'
-        bounce = bounce_region(origin, segs, radius, poly, m.bounce_points, m.bounce_reach) if m.bounce else []
+        bounce = bounce_region(origin, segs, radius, poly, points, m.bounce_reach) if m.bounce else []
+        samples = light_samples(origin, segs, size, nsamples)
+        levels = lit_levels([poly if q == origin else visibility(q, segs, radius) for q in samples])
+        lit_mask = "".join(  # shortcut: the falloff stays centred on the light, only shadows come from samples
+            f'<path d="{" ".join(f"M{_pts(r)}Z" for r in geometry.rings(g))}" fill="#fff" '
+            f'fill-opacity="{_f(1 / (len(levels) - j))}" fill-rule="evenodd"/>'
+            for j, g in enumerate(levels)
+            if not g.is_empty
+        )
         defs.append(
-            f'<clipPath id="lc{i}"><polygon points="{_pts(poly)}"/></clipPath>'
+            f'<mask id="lc{i}" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}">{lit_mask}</mask>'
             f'<radialGradient id="lg{i}" gradientUnits="userSpaceOnUse" {c}>'
             f'<stop offset="0" stop-color="#000"/><stop offset="0.5" stop-color="#000" stop-opacity="0.7"/>'
             f'<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>'
@@ -378,8 +422,8 @@ def lighting_svg(m: Map) -> list[str]:
             f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></radialGradient>'
         )
         cut = f' fill-opacity="{_f(min(1, power))}"' if power != 1 else ""  # intensity > 1 only brightens the glow
-        cuts.append(f'<circle {c} fill="url(#lg{i})"{cut} clip-path="url(#lc{i})"/>')
-        glows.append(f'<circle {c} fill="url(#lk{i})" clip-path="url(#lc{i})"/>')
+        cuts.append(f'<circle {c} fill="url(#lg{i})"{cut} mask="url(#lc{i})"/>')
+        glows.append(f'<circle {c} fill="url(#lk{i})" mask="url(#lc{i})"/>')
         reach = radius * m.bounce_reach
         for j, (p, seen, incident) in enumerate(bounce):
             rings = " ".join(f"M{_pts(r)}Z" for r in geometry.rings(seen))
