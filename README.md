@@ -33,8 +33,8 @@ and a trap door behind the screen leads down to a lit cave grotto (`grotto.map.x
 ## The GUI
 
 - **Toolbar:** the map switcher, the drawing tools, undo/redo, grid, snap, the Light toggle and zoom.
-- **Left panels:** Layers (show/hide, lock, reorder, rename with a double-click), Materials, Classes, and Import
-  images (drop files to add sprites, floors, walls or lines).
+- **Left panels:** Layers (show/hide, lock, reorder, rename with a double-click), Classes, and Import images (drop
+  files to add sprites, floors, walls or lines).
 - **Right panels:** the Inspector for the selection, and Check, which lists validation messages.
 
 ### Keys
@@ -75,7 +75,11 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
   curved (C), its wall, surface or material, or Delete it. Deleting splits a line, and merges the edge's two vertices in
   a closed shape. Esc or "← Back" returns to the whole shape.
 - Doors go on straight edges.
-- Every material can be used as floor, wall, area, line or surface.
+- Materials are chosen in the Inspector: each material field has a Pick button that opens a picker with a search,
+  an All / 2D / 1D filter and the map's own materials first. Every material can be used as floor, wall, area, line
+  or surface.
+- The Room, Area and Line tools draw with the material you picked last for that kind of shape (else the one the last
+  such shape in the map uses), so draw first and change the material afterwards.
 
 ### Inspector
 

@@ -111,3 +111,14 @@ ul { list-style: none; margin: 0; padding: 0; }
 #inspector label.off { opacity: .45; }  /* does not apply right now (tooltip says why) */
 #inspector label.check span, #inspector label span button.inline { margin-left: 4px; }
 #inspector label.check button.inline { font-size: 10px; padding: 0 4px; margin-left: auto; }
+.matrow { display: flex; align-items: center; gap: 6px; }
+#bg-material { flex: 1; min-width: 0; }
+.matrow img { width: 28px; height: 28px; object-fit: cover; border-radius: 3px; flex: none;
+  background: repeating-conic-gradient(#8884 0 25%, transparent 0 50%) 0 0/8px 8px; }
+.matrow .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.picker { position: fixed; z-index: 20; width: 300px; max-height: 60vh; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px; box-shadow: 0 6px 24px #0004; }
+.picker input[type=search] { flex: 1; min-width: 0; }
+.picker-body { overflow-y: auto; }
+.picker h3 { font-size: 12px; margin: 8px 0 2px; }
+.picker figcaption { font-size: 10px; width: 52px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }

@@ -19,7 +19,11 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
 - Class inspector: click a class to see and edit its variants (add, remove, reorder), size, flags, id and
   desc, or delete it. Instances get a variant picker.
 - Walls as core + surface: mitred corners, each room's own face on shared walls, `surface`/`edges` per room, edge
-  surfaces on `<area>` (rug fringe), mitred `<line>` joints, Surface button in the Materials panel.
+  surfaces on `<area>` (rug fringe), mitred `<line>` joints.
+- Material picker: every material field in the inspector (and the background) shows a thumbnail and a Pick
+  button; the picker searches, filters All / 2D / 1D (preset from the field) and lists the map's own materials first.
+  It replaced the Materials panel. Drawing tools need no picked material: a new shape takes the material last picked
+  for that kind, else the last such shape's in the map, else the library's first of the matching tile.
 - Paths and stairs as lines: `width` on `<line>`, the texture continues through bends, side `surface`/`edges`
   (railings, step lights). The cinema has tiered rows with three lit stair aisles.
 - Multi-level linking: `link="other.map.xml#id"` on any element (checked by `check`), a map switcher with

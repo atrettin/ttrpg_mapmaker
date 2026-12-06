@@ -451,13 +451,10 @@ function renderPanels() {
   const fa = document.activeElement, kept = fa?.closest('#map-props') && fa.matches('input[type=text], input[type=number]') ? fa.value : null;
   const bg = doc.querySelector('base > background');
   $('#bg-color').value = /^#[0-9a-f]{6}$/i.test(bg?.getAttribute('color') || '') ? bg.getAttribute('color') : '#000000';
-  const bgSel = $('#bg-material'), matIds = Object.keys(S.info.materials).join('\n');
-  if (bgSel.dataset.mats !== matIds) {
-    bgSel.dataset.mats = matIds;
-    bgSel.replaceChildren(new Option('no texture', ''));
-    for (const id of Object.keys(S.info.materials)) bgSel.add(new Option(id, id));
-  }
-  bgSel.value = bg?.getAttribute('material') || '';
+  const bgMat = bg?.getAttribute('material') || '';
+  $('#bg-material').replaceChildren();
+  matRow($('#bg-material'), bgMat, bgMat || 'no texture',
+    { cur: bgMat, tile: '2d', extra: [['no texture', '']], onPick: v => bgEdit({ material: v || null }) });
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
@@ -475,35 +472,6 @@ function renderPanels() {
     $(`#map-${a}-val`).value = (+$(`#map-${a}`).value).toFixed(DIGITS[a] ?? 2);
   }
   if (kept !== null) fa.value = kept;
-
-  // materials
-  const mats = $('#materials');
-  mats.replaceChildren();
-  for (const [id, m] of Object.entries(S.info.materials)) {
-    const li = document.createElement('li');
-    li.title = m.desc || '';
-    li.innerHTML = `<img alt=""><span class="name"></span>`;
-    li.querySelector('img').src = m.src || '';
-    li.querySelector('.name').textContent = `${id} (${m.tile})`;
-    const b = (text, title, fn) => {
-      const x = document.createElement('button'); x.textContent = text; x.title = title; x.onclick = fn; li.appendChild(x);
-    };
-    // any material works for anything; `tile` only says how its image was made (2d: tiles both ways, 1d: a strip)
-    if (S.floorMat === id || S.wallMat === id) li.classList.add('active');
-    b('Floor', 'Use as floor for new rooms and the selected room', () => pickMaterial('floor', id));
-    b('Wall', 'Use as wall for new rooms and the selected room (or edge)', () => pickMaterial('wall', id));
-    b('Area', 'Draw an area with this material', () => { S.areaMat = id; setTool('area'); });
-    b('Line', 'Draw a line with this material', () => { S.lineMat = id; setTool('line'); });
-    b('Surface', 'Use as surface of the selected room (inner wall face), area (edge strip), line (its sides) or edge', () => {
-      const el = S.sel && elAt(S.sel.idx);
-      if (!SHAPES.includes(el?.tagName)) return status('Select a room, hole, area or line first.', true);
-      if (S.sel.edge != null) editEdge(S.sel.edge, { surface: id });
-      else editSel(e => setAttrs(e, { surface: id }));
-    });
-    mats.appendChild(li);
-  }
-  $('#cur-floor').textContent = drawMat('floor') || '–';
-  $('#cur-wall').textContent = drawMat('wall') || '–';
 
   // classes
   const cls = $('#classes'), impCls = $('#imp-class');
@@ -538,6 +506,7 @@ function renderPanels() {
 
 // The material a new shape gets: the one picked last, else what the last such shape in the map uses, else the
 // library's first material of the matching tile (2d for floors and areas, 1d for walls and lines).
+// Picking a material in the inspector updates the first of these (see control()).
 function drawMat(kind) {
   const picked = { floor: S.floorMat, wall: S.wallMat, area: S.areaMat, line: S.lineMat }[kind];
   if (picked || !S.info) return picked;
@@ -546,14 +515,6 @@ function drawMat(kind) {
   if (used && S.info.materials[used]) return used;
   const mats = Object.entries(S.info.materials), tile = kind === 'floor' || kind === 'area' ? '2d' : '1d';
   return (mats.find(([, m]) => m.tile === tile) || mats[0])?.[0] || null;
-}
-
-function pickMaterial(kind, id) {
-  if (kind === 'floor') S.floorMat = id; else S.wallMat = id;
-  const el = S.sel && elAt(S.sel.idx);
-  if (el?.tagName === 'room' && kind === 'wall' && S.sel.edge != null) editEdge(S.sel.edge, { wall: id });
-  else if (el?.tagName === 'room') editSel(r => setAttrs(r, { [kind]: id }));
-  else renderPanels();
 }
 
 // Mark an inspector input so renderInspector() can find it again (data-key) and tell unsaved typing from the
@@ -609,8 +570,8 @@ const ATTRS = {
   light_over: { type: 'bool', def: 'true', label: 'over its sprite (off: the sprite stays out of its own light)' },
   kind: { type: 'enum', options: ['door', 'opening'], def: 'door' },
   ao_side: { type: 'enum', def: 'both' },  // options depend on the element
-  floor: { type: 'mat' }, material: { type: 'mat' }, wall: { type: 'mat' },
-  surface: { type: 'mat', none: 'none', unset: 'default' },
+  floor: { type: 'mat', tile: '2d' }, material: { type: 'mat' }, wall: { type: 'mat', tile: '1d' },
+  surface: { type: 'mat', tile: '1d', none: 'none', unset: 'default' },
   class: { type: 'class' },
   desc: { type: 'text', multiline: true },
   edges: { type: 'text', clear: 'all edges' },
@@ -695,9 +656,18 @@ function control(box, a, cur, onSet, o = {}) {
       const x = button(l.firstChild, `× ${sp.clear}`, ev => { ev.preventDefault(); onSet(null); });
       x.className = 'inline'; x.title = `Remove ${a}`; x.disabled = cur === null;
     }
-  } else {  // enum, mat, class: a dropdown
+  } else if (type === 'mat') {  // thumbnail, name, Pick; `draw`: also what new shapes of this kind get (drawMat);
+    head(l);                      // `fallback`: the material an unset value comes to ('' = none)
+    const extra = [...(sp.unset ? [[sp.unset, UNSET]] : []), ...(sp.none ? [[sp.none, '']] : [])];
+    const unset = cur === null && sp.unset, fb = sp.fallback;
+    const text = unset ? (fb != null ? `${sp.unset} (${fb || 'none'})` : sp.unset) : shown === '' ? sp.none ?? 'none' : shown ?? '–';
+    matRow(l, unset ? fb : shown, text, {
+      cur: cur === null && sp.unset ? UNSET : shown, tile: sp.tile, extra,
+      onPick: v => { if (sp.draw && v && v !== UNSET) S[sp.draw] = v; onSet(v === UNSET ? null : v); },
+    }).querySelector('button').dataset.key = a;
+  } else {  // enum, class: a dropdown
     head(l);
-    const opts = type === 'mat' ? Object.keys(S.info.materials) : type === 'class' ? Object.keys(S.info.classes) : sp.options;
+    const opts = type === 'class' ? Object.keys(S.info.classes) : sp.options;
     const sel = document.createElement('select');
     if (sp.unset) sel.add(new Option(sp.unset, UNSET));
     if (sp.none) sel.add(new Option(sp.none, ''));
@@ -770,6 +740,7 @@ function renderInspector() {
   const caret = inBox && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;
   buildInspector(box);
   box.dataset.sig = sig;
+  if (S.picker && S.picker.dataset.sig !== (S.sel ? `${S.sel.idx}|${S.sel.edge ?? ''}` : '')) closePicker();
   right.scrollTop = top;
   const again = inBox && [...box.querySelectorAll('[data-key]')].find(x => x.dataset.key === ae.dataset.key);
   if (again && !again.disabled) {
@@ -810,6 +781,11 @@ function buildInspector(box) {
     if (a === 'wall' && tag === 'hole') Object.assign(o, { none: 'abyss (no wall)', unset: "room's wall" });
     if (a === 'wall' && tag === 'room') o.unset = 'no wall';  // a room without walls has no wall attribute
     if (a === 'desc') o.label = 'desc (optional)';
+    if (a === 'material') o.tile = tag === 'area' ? '2d' : '1d';
+    if (a === 'surface') o.fallback = surfaceOf(el, null);
+    if (a === 'wall' && tag === 'hole') o.fallback = wallOf(el, null) ?? '';
+    const draw = { 'room:floor': 'floorMat', 'room:wall': 'wallMat', 'area:material': 'areaMat', 'line:material': 'lineMat' }[`${tag}:${a}`];
+    if (draw) o.draw = draw;
     control(box, a, el.getAttribute(a), setter(loc, a), o);
   }
   const handled = new Set([...list, ...(tag === 'obj' ? ['variant', ...SHADOW_ATTRS, ...LIGHT_ATTRS] : [])]);
@@ -875,6 +851,19 @@ function toggleEdgeSmooth(el, i) {
   editEdge(i, { smooth: !now === own ? null : String(!now) });
 }
 
+// The wall and surface material an edge of a room, hole, area or line gets where its own attributes leave them
+// unset (as model.edge_wall / edge_surface): `e` is its <edge> (null: the element's own fallback); null = none.
+function wallOf(el, e) {
+  return e?.getAttribute('wall') ?? el.getAttribute('wall') ?? (el.tagName === 'hole' ? el.parentElement.getAttribute('wall') : null);
+}
+function surfaceOf(el, e, i) {
+  const s = e?.getAttribute('surface') ?? el.getAttribute('surface')
+    ?? (el.tagName === 'hole' && !el.hasAttribute('wall') ? el.parentElement.getAttribute('surface') : null);
+  if (s !== null || !['room', 'hole'].includes(el.tagName)) return s ?? '';
+  const w = i == null ? wallOf(el, null) : wallOf(el, edgeChild(el, i, false));
+  return S.info.materials[w]?.surface ?? '';
+}
+
 const AO_SIDES = { room: ['both', 'outside', 'inside', 'none'], hole: ['both', 'outside', 'inside', 'none'], line: ['both', 'left', 'right', 'none'] };
 const aoSides = el => (el.tagName !== 'line' || el.getAttribute('blocks_sight') === 'true') && AO_SIDES[el.tagName];  // a line casts AO only if it blocks sight
 function renderEdge(box, el, i) {
@@ -888,9 +877,9 @@ function renderEdge(box, el, i) {
   const e = edgeChild(el, i, false);
   button(box, 'Smooth (C)', () => toggleEdgeSmooth(el, i)).classList.toggle('active', curvedOf(el)[i]);
   for (const [a, none] of EDGE_MATS[el.tagName]) {
-    const own = el.getAttribute(a);
+    const fallback = a === 'surface' ? surfaceOf(el, null, i) : a === 'wall' ? wallOf(el, null) ?? '' : el.getAttribute(a) ?? '';
     control(box, a, e?.getAttribute(a) ?? null, v => editEdge(i, { [a]: v }),
-      { type: 'mat', unset: `inherit (${own === null ? 'default' : own || 'none'})`, none: none ? 'none' : undefined });
+      { type: 'mat', tile: '1d', unset: 'inherit', fallback, none: none ? 'none' : undefined });
   }
   if (AO_SIDES[el.tagName]) {  // per element type; greyed for a line that doesn't block sight
     control(box, 'ao_side', e?.getAttribute('ao_side') ?? null, v => editEdge(i, { ao_side: v }),
@@ -956,6 +945,81 @@ function renumberEdges(el, op, i) {
     el.setAttribute('edges', [...new Set(js)].sort((a, b) => a - b).join(','));
   }
 }
+
+// ---------- material picker ----------
+// A material field: thumbnail, name and a Pick button that opens the picker (opts as openPicker).
+function matRow(parent, id, text, opts) {
+  const row = div(parent, 'ctl matrow'), m = S.info.materials[id];
+  const img = document.createElement('img'); img.alt = ''; img.title = m?.desc || '';
+  if (m?.src) img.src = m.src; else img.style.visibility = 'hidden';
+  const name = document.createElement('span'); name.className = 'name';
+  name.textContent = id && !m ? `${text} (missing)` : text;
+  row.append(img, name);
+  const b = button(row, 'Pick', ev => { ev.preventDefault(); ev.stopPropagation(); openPicker(b, opts); });
+  b.title = 'Choose a material';
+  return row;
+}
+// Every material the current map refers to, in document order.
+function usedMats() {
+  const out = new Set();
+  for (const e of mapDoc().querySelectorAll('*')) for (const a of ['floor', 'wall', 'surface', 'material']) {
+    const v = e.getAttribute(a);
+    if (v && S.info.materials[v]) out.add(v);
+  }
+  return [...out];
+}
+// A popover by `anchor`: search (Enter picks the first match), All / 2D / 1D (starts at `tile`), the materials this
+// map uses first, then the rest. `extra`: [label, value] choices above them (none, default, inherit); `cur` is marked.
+function openPicker(anchor, { cur, tile = 'all', extra = [], onPick }) {
+  closePicker();
+  const pop = S.picker = div(document.body, 'picker');
+  pop.dataset.sig = S.sel ? `${S.sel.idx}|${S.sel.edge ?? ''}` : '';
+  const head = div(pop, 'row'), q = document.createElement('input');
+  q.type = 'search'; q.placeholder = 'Search materials';
+  head.appendChild(q);
+  const filters = Object.fromEntries(['all', '2d', '1d'].map(t => [t, button(head, t === 'all' ? 'All' : t.toUpperCase(), () => { tile = t; fill(); })]));
+  filters['2d'].title = 'Tiles both ways: floors, areas'; filters['1d'].title = 'A strip: walls, surfaces, lines';
+  const body = div(pop, 'picker-body');
+  const pick = v => { closePicker(); onPick(v); };
+  let first = null;
+  function fill() {
+    for (const [t, b] of Object.entries(filters)) b.classList.toggle('active', t === tile);
+    body.replaceChildren();
+    if (extra.length) {
+      const row = div(body, 'row');
+      for (const [label, v] of extra) button(row, label, () => pick(v)).classList.toggle('active', v === cur);
+    }
+    const s = q.value.trim().toLowerCase();
+    const ok = id => {
+      const m = S.info.materials[id];
+      return (tile === 'all' || m.tile === tile) && (!s || id.toLowerCase().includes(s) || (m.desc || '').toLowerCase().includes(s));
+    };
+    const used = usedMats().filter(ok), rest = Object.keys(S.info.materials).filter(id => ok(id) && !used.includes(id));
+    first = used[0] ?? rest[0] ?? null;
+    for (const [title, ids] of [['In this map', used], [used.length ? 'Other materials' : 'Materials', rest]]) {
+      if (!ids.length) continue;
+      sub(body, title);
+      const grid = div(body, 'variants');
+      for (const id of ids) {
+        const m = S.info.materials[id], f = thumb(grid, m.src, `${id} (${m.tile})${m.desc ? `: ${m.desc}` : ''}`, id === cur, () => pick(id));
+        const c = document.createElement('figcaption'); c.textContent = id; f.appendChild(c);
+      }
+    }
+    if (!first) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'No material matches.'; body.appendChild(p); }
+  }
+  q.oninput = fill;
+  q.onkeydown = e => {
+    if (e.key === 'Escape') closePicker();
+    if (e.key === 'Enter' && first) pick(first);
+  };
+  fill();
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = `${Math.max(4, Math.min(r.right - w, innerWidth - w - 4))}px`;
+  pop.style.top = `${r.bottom + h + 4 < innerHeight ? r.bottom + 4 : Math.max(4, r.top - h - 4)}px`;
+  q.focus();
+}
+function closePicker() { S.picker?.remove(); S.picker = null; }
+document.addEventListener('pointerdown', e => { if (S.picker && !S.picker.contains(e.target)) closePicker(); }, true);
 
 // small DOM helpers for the inspector
 function button(parent, text, fn) {
@@ -1409,6 +1473,7 @@ vp.addEventListener('wheel', e => {
 const anchor = x => parsePts(x.getAttribute('points') || x.getAttribute('from') || '')[0] ?? [+x.getAttribute('x') || 0, +x.getAttribute('y') || 0];
 document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, select')) return;
+  if (e.key === 'Escape' && S.picker) return closePicker();
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? hist(S.redo, S.undo) : hist(S.undo, S.redo); }
   if (mod && k === 'y') { e.preventDefault(); return hist(S.redo, S.undo); }
@@ -1502,7 +1567,6 @@ const bgEdit = attrs => edit(S.mapPath, doc => {
   setAttrs(bg, attrs);
 });
 $('#bg-color').onchange = e => bgEdit({ color: e.target.value });
-$('#bg-material').onchange = e => bgEdit({ material: e.target.value || null });
 $('#bg-lit').onchange = e => bgEdit({ lit: e.target.checked ? 'true' : null });
 $('#bg-ambient').onchange = e => bgEdit({ ambient: e.target.value });
 const neutral = v => v.toLowerCase() === '#ffffff' ? null : v;  // white ambient light is the default: no attribute
