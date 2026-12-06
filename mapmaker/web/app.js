@@ -782,6 +782,12 @@ function buildInspector(box) {
     if (a === 'wall' && tag === 'room') o.unset = 'no wall';  // a room without walls has no wall attribute
     if (a === 'desc') o.label = 'desc (optional)';
     if (a === 'material') o.tile = tag === 'area' ? '2d' : '1d';
+    if (a === 'width') {  // unset: the material's thickness; a point's own width (x,y,w) wins over both
+      const own = (el.getAttribute('points') || '').trim().split(/\s+/).every(p => p.split(',').length > 2);
+      if (own) Object.assign(o, { label: 'width (set per point)', disabled: 'Every point sets its own width: drag the width handles on the line' });
+      else o.inherit = String(S.info.materials[el.getAttribute('material')]?.thickness ?? 1);
+      o.inheritLabel = 'the material\'s thickness';
+    }
     if (a === 'surface') o.fallback = surfaceOf(el, null);
     if (a === 'wall' && tag === 'hole') o.fallback = wallOf(el, null) ?? '';
     const draw = { 'room:floor': 'floorMat', 'room:wall': 'wallMat', 'area:material': 'areaMat', 'line:material': 'lineMat' }[`${tag}:${a}`];
