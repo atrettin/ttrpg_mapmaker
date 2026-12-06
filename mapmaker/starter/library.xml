@@ -1,0 +1,25 @@
+<library>
+  <materials>
+    <material id="tiles" src="assets/tiles.png" tile="2d" size="2" desc="Beige stone tiles for halls and lobbies." />
+    <material id="carpet" src="assets/carpet.png" tile="2d" size="2" desc="Red patterned carpet." />
+    <material id="cavefloor" src="assets/cavefloor.png" tile="2d" size="3" desc="Mottled grey-brown cave stone with cracks and grit." />
+    <material id="concrete" src="assets/concrete.png" tile="2d" size="3" desc="Grey poured concrete with grit, pits and slab joints; pavement, yards and streets outside buildings." />
+    <material id="water" src="assets/water.png" tile="2d" size="3" desc="Shallow blue-green translucent water with ripples; use as an area, ideally with blend=." />
+    <material id="brick" src="assets/brick.png" tile="1d" thickness="0.3" surface="plaster" desc="Brick wall body; plaster on the inside face." />
+    <material id="plaster" src="assets/plaster.png" tile="1d" thickness="0.05" desc="Cream plaster, a wall surface." />
+    <material id="rock" src="assets/rock.png" tile="1d" thickness="0.4" size="1.6" desc="Rough dark cave rock, a wall body for caves and pillars; no surface." />
+    <material id="dirtpath" src="assets/dirtpath.png" tile="1d" thickness="1.2" size="2" desc="Packed earth path with pebbles and soft edges, for a line along a trail; set width= or per-point widths to taper it." />
+    <material id="cliff" src="assets/cliff.png" tile="1d" thickness="0.5" size="2" desc="Dark crumbling cliff rim; the top edge is the drop. Use as the surface of an abyss hole (wall=&quot;&quot;)." />
+  </materials>
+  <styles>
+    <style id="hall" kind="room" floor="tiles" wall="brick" desc="Stone tiles, brick walls with plaster inside." />
+    <style id="carpeted" kind="room" floor="carpet" wall="brick" desc="Carpet, brick walls with plaster inside." />
+    <style id="cave" kind="room" floor="cavefloor" wall="rock" desc="A cave: rough stone floor and rock walls." />
+    <style id="pillar" kind="hole" wall="rock" desc="A rock pillar." />
+    <style id="abyss" kind="hole" wall="" surface="cliff" desc="A drop with a crumbling rim: the background shows." />
+    <style id="pool" kind="area" material="water" desc="Shallow water." />
+    <style id="pavement" kind="area" material="concrete" desc="Concrete: a yard or a street." />
+    <style id="path" kind="line" material="dirtpath" desc="A dirt path." />
+  </styles>
+  <classes />
+</library>

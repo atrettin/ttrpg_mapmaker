@@ -16,13 +16,16 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 ## Use
 
 ```sh
-mapmaker new mymap                       # mymap/library.xml, mymap/main.map.xml, mymap/assets/
+mapmaker new mymap                       # mymap/main.map.xml, plus a starter library.xml and assets/
 mapmaker serve mymap/main.map.xml        # opens the GUI at http://localhost:8765/ (--port, --no-browser)
 mapmaker check mymap/main.map.xml        # validate; exit code 1 on errors
 mapmaker render mymap/main.map.xml -o map.png --grid
 mapmaker export mymap/main.map.xml -o map.dd2vtt     # Universal VTT, e.g. for Roll20
 mapmaker asset add chair.png --kind sprite --desc "Wooden chair, front faces +y at rot=0"
 ```
+
+`new` starts the library with a few materials (tiles, carpet, cave stone, concrete, water, brick, plaster, rock,
+a dirt path, a cliff rim) and styles that use them, so the drawing tools work at once.
 
 `render` and `export` refuse a map with errors unless you pass `--force`. `asset add --help` lists the import
 options (seamless tiling, trimming, sizes).

@@ -29,6 +29,8 @@ commit as the feature. When you defer something new, or take a shortcut, add it 
   tool draws), right-click / ⋯ redefines from the selection or deletes, + adds one. A style naming an unknown
   material is a warning. Shortcut: thumbnails are cached for an hour by URL, so a re-imported material image shows
   in them only after a reload.
+- Starter set: `mapmaker new` copies `mapmaker/starter/` (a library with ten materials and eight styles, one or
+  more per kind, plus their images) into the project, so a first-time user can draw rooms at once.
 - Paths and stairs as lines: `width` on `<line>`, the texture continues through bends, side `surface`/`edges`
   (railings, step lights). The cinema has tiered rows with three lit stair aisles.
 - Multi-level linking: `link="other.map.xml#id"` on any element (checked by `check`), a map switcher with

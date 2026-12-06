@@ -20,7 +20,7 @@ build-backend = "setuptools.build_meta"
 packages = ["mapmaker"]
 
 [tool.setuptools.package-data]
-mapmaker = ["web/*"]
+mapmaker = ["web/*", "starter/*", "starter/assets/*"]
 
 [tool.black]
 line-length = 120

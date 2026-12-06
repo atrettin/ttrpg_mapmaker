@@ -189,7 +189,7 @@ Library definitions:
 
 ## CLI
 ```
-mapmaker new <dir>                                  # scaffold a project
+mapmaker new <dir>                                  # scaffold a project, with a starter library (10 materials, 8 styles)
 mapmaker check <map.xml>                            # validate; exit 1 on errors (file:line in messages)
 mapmaker render <map.xml> -o out.png [--grid]
 mapmaker export <map.xml> -o out.dd2vtt             # Foundry / Roll20 importers read this

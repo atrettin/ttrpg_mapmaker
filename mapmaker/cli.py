@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
 from pathlib import Path
 
 from . import assets
 from .model import NEW_MAP, load
+
+STARTER = Path(__file__).parent / "starter"
 
 
 def _load_ok(path):
@@ -22,12 +25,15 @@ def _load_ok(path):
 def cmd_new(a):
     d = Path(a.dir)
     d.mkdir(parents=True, exist_ok=True)
-    (d / "assets").mkdir(exist_ok=True)
-    if not (d / "library.xml").exists():
-        (d / "library.xml").write_text(assets.LIBRARY_TEMPLATE, encoding="utf-8")
     mp = d / "main.map.xml"
     if mp.exists():
         sys.exit(f"{mp} already exists")
+    (d / "assets").mkdir(exist_ok=True)
+    if not (d / "library.xml").exists():  # a starter set: a few materials and styles, so the tools draw at once
+        shutil.copy(STARTER / "library.xml", d / "library.xml")
+        for f in (STARTER / "assets").iterdir():
+            if not (d / "assets" / f.name).exists():
+                shutil.copy(f, d / "assets" / f.name)
     mp.write_text(
         NEW_MAP.format(name=d.resolve().name, width=30, height=20, ppc=70, include="library.xml"), encoding="utf-8"
     )

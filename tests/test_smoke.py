@@ -73,8 +73,10 @@ def test_new_map_template_is_clean(tmp_path):
     from mapmaker.cli import main
 
     main(["new", str(tmp_path / "proj")])
-    _, r = load(tmp_path / "proj" / "main.map.xml")
-    assert r.errors == []
+    m, r = load(tmp_path / "proj" / "main.map.xml")
+    assert r.errors == [] and r.warnings == []  # the starter set: every material's image is there
+    assert all(mt.src and mt.src.is_file() for mt in m.materials.values())
+    assert {s.kind for s in m.styles} == {"room", "hole", "area", "line"}  # every tool draws at once
 
 
 def test_broken_ref_and_missing_desc(tmp_path):
@@ -1281,6 +1283,8 @@ def test_styles(tmp_path):
 
     mp = copy_example(tmp_path)
     lib = mp.parent / "library.xml"
+    # the live example may have styles of its own
+    lib.write_text(re.sub(r"\s*<styles>.*?</styles>", "", lib.read_text(), flags=re.DOTALL))
     styles = (
         '<styles><style id="hall" kind="room" floor="tiles" wall="brick" surface="plaster"/>'
         '<style kind="hole" wall="" surface="cliff"/><style kind="line" material="dirtpath"/></styles>'
