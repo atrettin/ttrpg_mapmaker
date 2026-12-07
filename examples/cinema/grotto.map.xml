@@ -1,6 +1,6 @@
 <map version="1" name="Grotto" width="30" height="22" ppc="100" ambient="0.2" bounce_reach="0.15" bounce_soft="1" bounce="0.25" light_size="0.2" light_samples="5">
   <include src="library.xml" />
-  <base locked="true">
+  <base>
     <background color="#000000" />
     <room id="ladder-chamber" floor="cavefloor" wall="rock" merge="grotto" smooth="true" points="2.5,4 3.5,2.2 6,1.8 8,3 9.5,3.6 11.2,3.5 11.6,5.4 9.5,5.6 8,5.2 8,7 6.5,8.3 4,8 2.5,6.5" desc="A natural cave below the cinema, four chambers strung along one winding passage. This one holds the ladder up to the trap door." />
     <room id="pillar-hall" floor="gravel" wall="rock" merge="grotto" blend="0.8" smooth="true" points="9.8,3.8 11,3.2 12.5,2 16,1.5 19.5,2.2 21.5,4.5 21.8,7.5 21.3,9.6 22.4,11.6 20.6,12.2 19.8,11.2 18.5,10.2 15.5,10.5 12.5,9.8 11.2,7.5 11,5.6 9.8,5.4" desc="A high hall floored with loose gravel that crunches underfoot; sneaking across it is hard.">

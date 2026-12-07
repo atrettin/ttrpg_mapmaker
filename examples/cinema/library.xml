@@ -74,4 +74,12 @@
       <light radius="8" color="#fff6dc" intensity="1.2" shade="beam" angle="30" fade="12" width="1" over="false" />
     </class>
   </classes>
+  <styles>
+    <style kind="room" floor="tiles" wall="brick" />
+    <style kind="room" floor="carpet" wall="brick" />
+    <style kind="line" material="dirtpath" />
+    <style kind="room" floor="moss" wall="rock" />
+    <style kind="area" material="water" />
+    <style kind="line" material="stairs" surface="aislelight" />
+  </styles>
 </library>
