@@ -48,6 +48,17 @@ class App:
         return next((p for mp in self.maps() for p in self.files(mp) if self.rel(p) == rel), None)
 
 
+def style_query(query: str) -> tuple[str | None, dict[str, str]]:
+    """/api/style.png's kind and materials; an empty value stays (wall="": an abyss), unlike the other routes' q."""
+    from .model import STYLE_ATTRS
+
+    q = {k: v[0] for k, v in parse_qs(query, keep_blank_values=True).items()}
+    kind = q.get("kind", "")
+    if kind not in STYLE_ATTRS:
+        return None, {}
+    return kind, {k: v for k, v in q.items() if k in STYLE_ATTRS[kind]}
+
+
 class Handler(BaseHTTPRequestHandler):
     app: App
 
@@ -117,13 +128,11 @@ class Handler(BaseHTTPRequestHandler):
                 svg = render_svg(m, a.href, editor=True, lighting=q.get("light") != "0", debug=debug)
                 return self._send(svg, "image/svg+xml")
             if url.path == "/api/style.png":  # ?kind=room&floor=tiles&...: a style's thumbnail
-                from .model import STYLE_ATTRS
                 from .render import style_preview
 
-                kind = q.get("kind", "")
-                if kind not in STYLE_ATTRS:
+                kind, attrs = style_query(url.query)
+                if kind is None:
                     return self._send("unknown kind", "text/plain", 400)
-                attrs = {k: v for k, v in q.items() if k in STYLE_ATTRS[kind]}
                 # cacheable: the URL holds the style; shortcut: an edited material image shows after a reload
                 return self._send(
                     style_preview(mp, kind, attrs), "image/png", headers={"Cache-Control": "max-age=3600"}

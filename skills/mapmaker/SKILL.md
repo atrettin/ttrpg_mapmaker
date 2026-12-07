@@ -78,7 +78,7 @@ Library definitions:
 <!-- A style sets only materials: kind="room" floor/wall/surface, "hole" wall/surface, "area" material/surface,
      "line" material/surface (area and line styles need a material). Applying one sets these on the shape and
      removes the kind's others; per-edge overrides stay. Shapes store plain materials, never a style reference, so
-     changing a style changes no existing shape. The first style of a kind is what the GUI's tool draws by default.
+     changing a style changes no existing shape. The first room, area and line style is what the GUI's tool draws by default; a new hole takes its room's walls.
      To build "a room in the hall style", copy its attributes. -->
 <class id="chair" blocks_movement="true" blocks_sight="false" shadow="true" desc="What it is; which way its front faces at rot=0.">
   <sprite w="1" h="1">                                <!-- size in cells; centred on the anchor unless x/y given -->

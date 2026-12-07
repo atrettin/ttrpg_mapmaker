@@ -1295,6 +1295,11 @@ def test_styles(tmp_path):
     assert m.styles[1].attrs == {"wall": "", "surface": "cliff"}
     info = classes_json(m, str)
     assert info["styles"][0]["attrs"]["floor"] == "tiles" and info["library"] == "library.xml"
+    # the route keeps an empty value: an abyss (wall="") is not a hole with its room's wall
+    from mapmaker.server import style_query
+
+    assert style_query("map=main.map.xml&kind=hole&wall=&surface=cliff") == ("hole", {"wall": "", "surface": "cliff"})
+    assert style_query("kind=door") == (None, {})
     for st in m.styles:  # a thumbnail draws something besides the grey background
         im = Image.open(BytesIO(style_preview(mp, st.kind, st.attrs))).convert("RGB")
         assert len(im.getcolors(1 << 20) or []) > 10, st.kind

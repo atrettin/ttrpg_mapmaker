@@ -87,8 +87,8 @@ Each layer row also has a 💡 toggle for its lights (`light_visible` on `<layer
   new style. Styles live in `library.xml`; applying one copies its materials, so changing a style later leaves
   existing shapes alone.
 - The Room, Hole, Area and Line tools draw with the style or materials you chose last for that kind of shape, else
-  the library's first style of that kind, else what the last such shape in the map uses. Draw first and change the
-  materials afterwards.
+  the library's first style of that kind, else what the last such shape in the map uses. A new hole takes its room's
+  walls until you choose a hole style. Draw first and change the materials afterwards.
 
 ### Inspector
 

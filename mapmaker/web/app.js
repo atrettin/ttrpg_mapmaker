@@ -458,7 +458,6 @@ function renderPanels() {
   $('#bg-lit').checked = bg?.getAttribute('lit') === 'true';
   $('#bg-ambient').value = bg?.getAttribute('ambient') ?? '';
   $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';  // empty: the map's
-  $('#bg-ambient').placeholder = doc.documentElement.getAttribute('ambient') ?? '1';
   $('#bg-ambient_color').value = bg?.getAttribute('ambient_color') ?? '#ffffff';
   $('#map-ambient_color').value = doc.documentElement.getAttribute('ambient_color') ?? '#ffffff';
   $('#map-name').value = doc.documentElement.getAttribute('name') ?? '';
@@ -514,12 +513,15 @@ const sameStyle = (kind, x, y) => STYLE_ATTRS[kind].every(a => (x[a] ?? null) ==
 function applyStyle(el, attrs) {
   for (const a of STYLE_ATTRS[el.tagName]) attrs[a] == null ? el.removeAttribute(a) : el.setAttribute(a, attrs[a]);
 }
-// The materials a new shape of this kind gets: the style or materials chosen last (S.draw), else the library's first
-// style of the kind, else what the last such shape in the map uses, else the library's first material of the
-// matching tile (2d for floors and areas, 1d for walls and lines). A hole gets nothing: it takes its room's.
+// The materials a new shape of this kind gets: the style or materials chosen last (S.drawWith), else the library's
+// first style of the kind, else what the last such shape in the map uses, else the library's first material of the
+// matching tile (2d for floors and areas, 1d for walls and lines). Choices that name a material the library no longer
+// has are skipped. A hole gets nothing until a hole style or material is chosen: it takes its room's.
 function drawAttrs(kind) {
-  if (S.drawWith[kind] || !S.info) return S.drawWith[kind] || {};
-  const st = S.info.styles.find(x => x.kind === kind);
+  if (!S.info) return {};
+  const known = attrs => attrs && Object.values(attrs).every(v => !v || S.info.materials[v]);
+  if (known(S.drawWith[kind])) return S.drawWith[kind];
+  const st = kind !== 'hole' && S.info.styles.find(x => x.kind === kind && known(x.attrs));
   if (st) return st.attrs;
   const out = {}, mats = Object.entries(S.info.materials);
   for (const a of { room: ['floor', 'wall'], area: ['material'], line: ['material'] }[kind] || []) {
@@ -558,7 +560,15 @@ function styleStrip(box, kind, el) {
 }
 function styleMenu(fig, st, el) {
   const pop = popover(fig, 'picker stylemenu');
-  const write = fn => () => { closePicker(); edit(st.file, doc => { const x = doc.querySelectorAll('styles > style')[st.n]; return x ? fn(x) : false; }); };
+  const write = fn => () => {  // by position, so only if the file still holds this style there (an agent may have
+    closePicker();             // inserted one): else the edit is dropped with "the file changed on disk"
+    edit(st.file, doc => {
+      const x = doc.querySelectorAll('styles > style')[st.n];
+      const same = x && x.getAttribute('kind') === st.kind && (x.getAttribute('id') ?? '') === st.id
+        && sameStyle(st.kind, Object.fromEntries([...x.attributes].map(a => [a.name, a.value])), st.attrs);
+      return same ? fn(x) : false;
+    });
+  };
   const redo = button(pop, 'Redefine from selection', write(x => {
     for (const a of STYLE_ATTRS[st.kind]) el.hasAttribute(a) ? x.setAttribute(a, el.getAttribute(a)) : x.removeAttribute(a);
   }));
